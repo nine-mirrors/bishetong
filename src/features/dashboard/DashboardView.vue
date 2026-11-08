@@ -9,19 +9,23 @@ import { downloadCsv } from '@/shared/api/export.js'
 import { RISK_LEVEL } from '@/shared/types/dict.js'
 import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
 const data = ref(null)
+const loadError = ref('')
+const exporting = ref(false)
 
 async function loadOverview() {
   loading.value = true
+  loadError.value = ''
   try {
     data.value = await fetchOverview()
   } catch (error) {
-    ElMessage.error(error.message)
+    loadError.value = error.message || '看板数据加载失败'
   } finally {
     loading.value = false
   }
@@ -62,12 +66,16 @@ const maxGrade = computed(() =>
 )
 
 async function handleExportGrades() {
+  if (exporting.value) return
+  exporting.value = true
   try {
     const date = new Date().toISOString().slice(0, 10)
     await downloadCsv('/export/grades.csv', `grades-${date}.csv`)
     ElMessage.success('成绩导出已开始')
   } catch (error) {
-    ElMessage.error(error.message)
+    ElMessage.error(error.message || '导出失败，请稍后重试')
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -96,12 +104,16 @@ function openProject(id) {
         </p>
       </div>
       <div class="page-head-actions">
-        <el-button v-if="auth.isAdmin" @click="handleExportGrades">导出成绩</el-button>
-        <el-button @click="loadOverview">刷新数据</el-button>
+        <el-button v-if="auth.isAdmin" :loading="exporting" @click="handleExportGrades">导出成绩</el-button>
+        <el-button :loading="loading" @click="loadOverview">刷新数据</el-button>
       </div>
     </header>
 
-    <template v-if="data">
+    <div v-if="loadError && !loading" class="panel">
+      <ErrorState title="看板数据加载失败" :description="loadError" @retry="loadOverview" />
+    </div>
+
+    <template v-else-if="data">
       <div class="kpi-grid">
         <article v-for="item in stats" :key="item.label" class="kpi">
           <div class="kpi-top">
@@ -273,6 +285,21 @@ function openProject(id) {
             </el-table-column>
           </el-table>
         </div>
+
+        <ul class="risk-cards">
+          <li v-for="row in data.topRiskProjects" :key="row.projectId" class="risk-card">
+            <button type="button" class="risk-card-hit" @click="openProject(row.projectId)">
+              <span class="risk-card-title">{{ row.title }}</span>
+              <span class="risk-card-meta">
+                <span>{{ row.student || '—' }}</span>
+                <span class="risk-score num" :style="{ color: riskColor(row.level) }">
+                  {{ row.score }} · {{ row.levelLabel }}
+                </span>
+              </span>
+            </button>
+          </li>
+          <li v-if="!data.topRiskProjects.length" class="risk-card-empty">暂无高风险项目</li>
+        </ul>
       </section>
 
       <section v-if="auth.isAdmin && data.advisorLoad.length" class="panel">
@@ -582,6 +609,60 @@ function openProject(id) {
   font-weight: 700;
 }
 
+.risk-cards {
+  display: none;
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 16px;
+}
+
+.risk-card-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--border-radius-base);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.risk-card-hit:hover {
+  border-color: var(--jade-300);
+  background: var(--surface-soft);
+}
+
+.risk-card-hit:focus-visible {
+  outline: 2px solid var(--jade-500);
+  outline-offset: 2px;
+}
+
+.risk-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.risk-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.risk-card-empty {
+  padding: 16px;
+  font-size: 12px;
+  color: var(--text-faint);
+  text-align: center;
+}
+
 @media (max-width: 1100px) {
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -613,6 +694,64 @@ function openProject(id) {
 
   .quality-actions {
     flex-direction: row;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi-grid {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .kpi {
+    padding: 14px;
+    gap: 8px;
+  }
+
+  .kpi-value {
+    font-size: 28px;
+  }
+
+  .chart-grid {
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .risk-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .quality-actions {
+    flex-direction: column;
+  }
+
+  .quality-actions :deep(.el-button) {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .grade-body {
+    gap: 16px;
+  }
+
+  .grade-value {
+    font-size: 34px;
+  }
+
+  .legend {
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
+
+  .bar-row {
+    grid-template-columns: 18px 52px 1fr 26px;
+    gap: 8px;
   }
 }
 </style>

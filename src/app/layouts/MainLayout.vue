@@ -1,13 +1,15 @@
 <script setup>
 // ── 应用外壳：侧边栏导航 + 顶栏 + 通知中心 ──
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import {
   Bell,
+  Close,
   Collection,
   DataAnalysis,
   Document,
+  Expand,
   House,
   Key,
   Search,
@@ -82,6 +84,7 @@ function isActive(name) {
 let timer = null
 let glowFrame = 0
 const workspaceRef = ref(null)
+const navOpen = ref(false)
 
 function handleAmbientMove(event) {
   if (glowFrame) return
@@ -103,17 +106,57 @@ function handleShortcut(event) {
     event.preventDefault()
     searchVisible.value = true
   }
+  if (event.key === 'Escape' && navOpen.value) {
+    navOpen.value = false
+  }
 }
+
+function startPolling() {
+  stopPolling()
+  timer = setInterval(() => {
+    if (!document.hidden) notifications.load()
+  }, 60000)
+}
+
+function stopPolling() {
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    stopPolling()
+    return
+  }
+  notifications.load()
+  startPolling()
+}
+
+watch(navOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
+})
+
+watch(
+  () => route.fullPath,
+  () => {
+    navOpen.value = false
+  },
+)
 
 onMounted(async () => {
   await notifications.load()
-  timer = setInterval(() => notifications.load(), 60000)
+  startPolling()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('keydown', handleShortcut)
 })
 
 onUnmounted(() => {
-  if (timer) clearInterval(timer)
+  stopPolling()
   cancelAnimationFrame(glowFrame)
+  document.body.style.overflow = ''
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('keydown', handleShortcut)
 })
 
@@ -135,8 +178,19 @@ function handleNotificationClick(item) {
 
 <template>
   <div class="shell">
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
     <aside class="sidebar">
       <div class="brand">
+        <button
+          type="button"
+          class="nav-toggle"
+          aria-label="打开导航菜单"
+          :aria-expanded="navOpen"
+          aria-controls="sidebar-drawer"
+          @click="navOpen = true"
+        >
+          <el-icon><Expand /></el-icon>
+        </button>
         <span class="brand-mark">T</span>
         <div class="brand-copy">
           <strong>毕设通</strong>
@@ -144,49 +198,78 @@ function handleNotificationClick(item) {
         </div>
       </div>
 
-      <nav class="nav">
-        <template v-for="section in navSections" :key="section.label">
-          <p class="nav-label">{{ section.label }}</p>
+      <div id="sidebar-drawer" class="drawer" :class="{ 'is-open': navOpen }">
+        <div class="drawer-head">
+          <span class="drawer-title">导航</span>
           <button
-            v-for="item in section.items"
-            :key="item.name"
             type="button"
-            class="nav-item"
-            :class="{ active: isActive(item.name) }"
-            @click="router.push({ name: item.name })"
+            class="drawer-close"
+            aria-label="关闭导航菜单"
+            @click="navOpen = false"
           >
-            <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
-            <span class="nav-text">{{ item.label }}</span>
+            <el-icon><Close /></el-icon>
           </button>
-        </template>
-      </nav>
-
-      <div class="sidebar-note">
-        <div class="note-status">
-          <span class="status-dot" />
-          <span>SYSTEM ONLINE</span>
         </div>
-        <span class="note-label">CURRENT TERM</span>
-        <p class="note-title">2027 届毕业设计</p>
-        <p class="note-desc">选题 · 开题 · 中期 · 答辩 · 归档</p>
-      </div>
 
-      <div class="sidebar-foot">
-        <div class="user-block">
-          <span class="avatar">{{ initials }}</span>
-          <div class="user-meta">
-            <strong>{{ auth.user?.name || '未登录' }}</strong>
-            <span>{{ roleMeta.label }}</span>
+        <nav class="nav" aria-label="主导航">
+          <template v-for="section in navSections" :key="section.label">
+            <p class="nav-label">{{ section.label }}</p>
+            <button
+              v-for="item in section.items"
+              :key="item.name"
+              type="button"
+              class="nav-item"
+              :class="{ active: isActive(item.name) }"
+              :aria-current="isActive(item.name) ? 'page' : undefined"
+              @click="router.push({ name: item.name })"
+            >
+              <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
+              <span class="nav-text">{{ item.label }}</span>
+            </button>
+          </template>
+        </nav>
+
+        <div class="sidebar-note">
+          <div class="note-status">
+            <span class="status-dot" />
+            <span>SYSTEM ONLINE</span>
           </div>
-          <button type="button" class="logout" title="修改密码" @click="passwordVisible = true">
-            <el-icon><Key /></el-icon>
-          </button>
-          <button type="button" class="logout" title="退出登录" @click="handleLogout">
-            <el-icon><SwitchButton /></el-icon>
-          </button>
+          <span class="note-label">CURRENT TERM</span>
+          <p class="note-title">2027 届毕业设计</p>
+          <p class="note-desc">选题 · 开题 · 中期 · 答辩 · 归档</p>
+        </div>
+
+        <div class="sidebar-foot">
+          <div class="user-block">
+            <span class="avatar">{{ initials }}</span>
+            <div class="user-meta">
+              <strong>{{ auth.user?.name || '未登录' }}</strong>
+              <span>{{ roleMeta.label }}</span>
+            </div>
+            <button
+              type="button"
+              class="logout"
+              title="修改密码"
+              aria-label="修改密码"
+              @click="passwordVisible = true"
+            >
+              <el-icon><Key /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="logout"
+              title="退出登录"
+              aria-label="退出登录"
+              @click="handleLogout"
+            >
+              <el-icon><SwitchButton /></el-icon>
+            </button>
+          </div>
         </div>
       </div>
     </aside>
+
+    <div v-if="navOpen" class="nav-scrim" aria-hidden="true" @click="navOpen = false" />
 
     <div ref="workspaceRef" class="workspace" @mousemove="handleAmbientMove">
       <ParticleField class="ambient-field" variant="light" :density="0.00005" :interactive="true" />
@@ -199,7 +282,12 @@ function handleNotificationClick(item) {
         </div>
 
         <div class="topbar-right">
-          <button type="button" class="search-trigger" @click="searchVisible = true">
+          <button
+            type="button"
+            class="search-trigger"
+            aria-label="全局搜索"
+            @click="searchVisible = true"
+          >
             <el-icon><Search /></el-icon>
             <span>搜索</span>
             <kbd class="search-kbd">Ctrl K</kbd>
@@ -209,7 +297,7 @@ function handleNotificationClick(item) {
 
           <el-popover placement="bottom-end" :width="360" trigger="click">
             <template #reference>
-              <button type="button" class="icon-btn" aria-label="通知">
+              <button type="button" class="icon-btn" aria-label="通知" aria-haspopup="dialog">
                 <el-icon><Bell /></el-icon>
                 <span v-if="notifications.unreadCount" class="unread-dot" />
               </button>
@@ -239,13 +327,14 @@ function handleNotificationClick(item) {
                   :key="item.id"
                   class="notice-item"
                   :class="{ unread: !item.isRead }"
-                  @click="handleNotificationClick(item)"
                 >
-                  <div class="notice-item-head">
-                    <span class="notice-item-title">{{ item.title }}</span>
-                    <span class="notice-time num">{{ formatDateTime(item.createdAt) }}</span>
-                  </div>
-                  <p class="notice-content">{{ item.content }}</p>
+                  <button type="button" class="notice-hit" @click="handleNotificationClick(item)">
+                    <span class="notice-item-head">
+                      <span class="notice-item-title">{{ item.title }}</span>
+                      <span class="notice-time num">{{ formatDateTime(item.createdAt) }}</span>
+                    </span>
+                    <span class="notice-content">{{ item.content }}</span>
+                  </button>
                 </li>
               </ul>
 
@@ -266,7 +355,7 @@ function handleNotificationClick(item) {
         </div>
       </header>
 
-      <main class="content">
+      <main id="main-content" class="content" tabindex="-1">
         <router-view v-slot="{ Component, route: currentRoute }">
           <transition name="page" mode="out-in">
             <component :is="Component" :key="currentRoute.path" />
@@ -348,6 +437,16 @@ function handleNotificationClick(item) {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* 桌面端：抽屉容器不参与布局，子元素直接作为侧栏内容 */
+.drawer {
+  display: contents;
+}
+
+.nav-toggle,
+.drawer-head {
+  display: none;
 }
 
 .nav-label {
@@ -830,10 +929,20 @@ function handleNotificationClick(item) {
 }
 
 .notice-item {
-  padding: 12px 8px;
+  padding: 0;
   border-bottom: 1px solid var(--line-soft);
-  cursor: pointer;
   transition: background 0.16s ease;
+}
+
+.notice-hit {
+  display: block;
+  width: 100%;
+  padding: 12px 8px;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
 }
 
 .notice-item:last-child {
@@ -875,6 +984,7 @@ function handleNotificationClick(item) {
 }
 
 .notice-content {
+  display: block;
   margin: 5px 0 0;
   font-size: 11.5px;
   line-height: 1.65;
@@ -891,33 +1001,120 @@ function handleNotificationClick(item) {
 
 @media (max-width: 1024px) {
   .sidebar {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
     width: 100%;
-    padding: 16px;
+    height: 56px;
+    padding: 0 12px;
   }
 
   .brand {
-    padding-bottom: 14px;
+    flex: 1;
+    gap: 10px;
+    padding: 0;
+    border-bottom: none;
   }
 
-  .nav {
-    flex-direction: row;
-    overflow-x: auto;
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
+  }
+
+  .nav-toggle {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-right: 2px;
+    border: 1px solid rgba(232, 239, 235, 0.16);
+    border-radius: 4px;
+    background: transparent;
+    color: #e8efeb;
+    font-size: 18px;
+    cursor: pointer;
+  }
+
+  .drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    width: 280px;
+    max-width: 86vw;
+    padding: 18px 14px 16px;
+    background: var(--ink-900);
+    overflow-y: auto;
+    transform: translateX(-100%);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .drawer.is-open {
+    transform: none;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px 12px;
+    border-bottom: 1px solid rgba(232, 239, 235, 0.1);
+  }
+
+  .drawer-title {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    color: rgba(232, 239, 235, 0.5);
+  }
+
+  .drawer-close {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid rgba(232, 239, 235, 0.14);
+    border-radius: 4px;
+    background: transparent;
+    color: rgba(232, 239, 235, 0.75);
+    cursor: pointer;
+  }
+
+  .nav-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(6, 13, 11, 0.5);
+  }
+
+  .drawer .nav {
+    flex-direction: column;
+    overflow: visible;
+    margin-top: 16px;
+  }
+
+  .drawer .nav-label {
+    display: block;
+  }
+
+  .drawer .sidebar-note {
+    display: block;
+    margin-top: auto;
+  }
+
+  .drawer .sidebar-foot {
     margin-top: 14px;
   }
 
-  .nav-label,
-  .sidebar-note {
-    display: none;
-  }
-
-  .nav-item {
-    width: auto;
-    white-space: nowrap;
-  }
-
-  .sidebar-foot {
-    margin-top: 14px;
+  .drawer .logout {
+    width: 40px;
+    height: 40px;
   }
 
   .workspace {
@@ -938,6 +1135,7 @@ function handleNotificationClick(item) {
   }
 
   .topbar {
+    top: 56px;
     padding: 0 16px;
   }
 
@@ -958,6 +1156,34 @@ function handleNotificationClick(item) {
     width: 32px;
     padding: 0;
     justify-content: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .role-pill {
+    display: none;
+  }
+
+  .brand-copy span {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .topbar-right {
+    gap: 8px;
+  }
+
+  .content {
+    /* 预留底部空间，避免 AI 助手悬浮球遮挡最后一条记录 */
+    padding: 16px 12px 96px;
+  }
+
+  .content-foot {
+    padding: 0 12px 24px;
   }
 }
 </style>

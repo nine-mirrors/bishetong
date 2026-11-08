@@ -1,7 +1,7 @@
 <script setup>
 // ── 项目列表 ──
-import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
@@ -15,25 +15,64 @@ import {
 } from '@/shared/types/dict.js'
 import { formatDate } from '@/shared/utils/format.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
 const selectedIds = ref([])
 const query = reactive({ keyword: '', phase: '', status: '', page: 1, pageSize: 10 })
 
+let searchTimer = null
+
+function applyRouteQuery() {
+  query.keyword = String(route.query.keyword || '')
+  query.phase = String(route.query.phase || '')
+  query.status = String(route.query.status || '')
+  query.page = Math.max(1, Number(route.query.page) || 1)
+  const size = Number(route.query.pageSize)
+  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+}
+
+function querySnapshot() {
+  return JSON.stringify({
+    keyword: query.keyword.trim(),
+    phase: query.phase,
+    status: query.status,
+    page: query.page,
+    pageSize: query.pageSize,
+  })
+}
+
+function syncUrl() {
+  const next = {}
+  const keyword = query.keyword.trim()
+  if (keyword) next.keyword = keyword
+  if (query.phase) next.phase = query.phase
+  if (query.status) next.status = query.status
+  if (query.page > 1) next.page = String(query.page)
+  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+  router.replace({ query: next }).catch(() => {})
+}
+
 async function loadProjects() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchProjects(query)
     rows.value = result.list
     total.value = result.total
     selectedIds.value = []
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    selectedIds.value = []
+    loadError.value = error.message || '项目加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -41,7 +80,13 @@ async function loadProjects() {
 
 function handleSearch() {
   query.page = 1
+  syncUrl()
   loadProjects()
+}
+
+function handleKeywordInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(handleSearch, 300)
 }
 
 function handleReset() {
@@ -49,22 +94,32 @@ function handleReset() {
   query.phase = ''
   query.status = ''
   query.page = 1
+  query.pageSize = 10
+  syncUrl()
   loadProjects()
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadProjects()
 }
 
 function handleSizeChange(size) {
   query.pageSize = size
   query.page = 1
+  syncUrl()
   loadProjects()
 }
 
 function handleSelectionChange(selection) {
   selectedIds.value = selection.map((item) => item.id)
+}
+
+function toggleSelect(id) {
+  selectedIds.value = selectedIds.value.includes(id)
+    ? selectedIds.value.filter((item) => item !== id)
+    : [...selectedIds.value, id]
 }
 
 function handleRowClick(row, _column, event) {
@@ -116,7 +171,22 @@ function riskColor(level) {
   return RISK_LEVEL[level].color
 }
 
+applyRouteQuery()
 onMounted(loadProjects)
+
+watch(
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadProjects()
+  },
+)
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
 </script>
 
 <template>
@@ -138,14 +208,20 @@ onMounted(loadProjects)
         class="search"
         placeholder="搜索项目名称或学生"
         clearable
+        @input="handleKeywordInput"
         @keyup.enter="handleSearch"
-        @clear="handleSearch"
       >
         <template #prefix>
           <el-icon><Search /></el-icon>
         </template>
       </el-input>
-      <el-select v-model="query.phase" class="filter" placeholder="全部阶段" @change="handleSearch">
+      <el-select
+        v-model="query.phase"
+        class="filter"
+        placeholder="全部阶段"
+        aria-label="按阶段筛选"
+        @change="handleSearch"
+      >
         <el-option
           v-for="item in PROJECT_PHASE_OPTIONS"
           :key="item.value"
@@ -153,7 +229,13 @@ onMounted(loadProjects)
           :value="item.value"
         />
       </el-select>
-      <el-select v-model="query.status" class="filter" placeholder="全部状态" @change="handleSearch">
+      <el-select
+        v-model="query.status"
+        class="filter"
+        placeholder="全部状态"
+        aria-label="按状态筛选"
+        @change="handleSearch"
+      >
         <el-option label="全部" value="" />
         <el-option label="进行中" value="ACTIVE" />
         <el-option label="已完成" value="COMPLETED" />
@@ -176,7 +258,11 @@ onMounted(loadProjects)
         <span class="panel-note">风险分越高越需要关注</span>
       </div>
 
-      <div class="table-wrap">
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="项目列表加载失败" :description="loadError" @retry="loadProjects" />
+      </div>
+
+      <div v-show="!loadError" class="table-wrap">
         <el-table
           v-loading="loading"
           :data="rows"
@@ -255,7 +341,59 @@ onMounted(loadProjects)
         </el-table>
       </div>
 
-      <div class="panel-foot">
+      <div v-show="!loadError" v-loading="loading" class="mobile-list">
+        <article
+          v-for="row in rows"
+          :key="row.id"
+          class="project-card"
+          :class="{ selected: selectedIds.includes(row.id) }"
+          @click="openDetail(row)"
+        >
+          <div class="project-card-head">
+            <el-checkbox
+              v-if="auth.canManage"
+              :model-value="selectedIds.includes(row.id)"
+              :aria-label="`选择项目 ${row.title}`"
+              @click.stop
+              @change="toggleSelect(row.id)"
+            />
+            <h3 class="project-title">{{ row.title }}</h3>
+            <el-tag :type="PROJECT_PHASE[row.currentPhase].elType" effect="light">
+              {{ PROJECT_PHASE[row.currentPhase].label }}
+            </el-tag>
+          </div>
+          <p class="cell-sub">
+            <template v-if="auth.canManage && row.student">{{ row.student.name }} · </template>
+            导师 {{ row.advisor.name }} · 立项 {{ formatDate(row.startDate || row.createdAt) }}
+          </p>
+          <div class="card-risk">
+            <span class="risk-track">
+              <span
+                class="risk-fill"
+                :style="{ width: `${row.risk.score}%`, background: riskColor(row.risk.level) }"
+              />
+            </span>
+            <span class="risk-text num" :style="{ color: riskColor(row.risk.level) }">
+              {{ row.risk.score }}
+            </span>
+            <span class="risk-level">{{ row.risk.levelLabel }}</span>
+          </div>
+          <div class="card-foot">
+            <span class="cell-sub">里程碑 {{ progressText(row) }}</span>
+            <el-tag :type="PROJECT_STATUS[row.status].elType" effect="plain">
+              {{ PROJECT_STATUS[row.status].label }}
+            </el-tag>
+          </div>
+        </article>
+
+        <EmptyState
+          v-if="!loading && rows.length === 0"
+          title="暂无项目"
+          description="学生申请通过后会自动立项，也可以调整筛选条件。"
+        />
+      </div>
+
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, sizes, prev, pager, next"
@@ -373,5 +511,91 @@ onMounted(loadProjects)
 .arrow {
   color: var(--text-faint);
   font-size: 14px;
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+.mobile-list {
+  display: none;
+  padding: 0 16px;
+}
+
+.project-card {
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
+
+.project-card:last-of-type {
+  border-bottom: none;
+}
+
+.project-card.selected {
+  background: var(--jade-100);
+}
+
+.project-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.project-card-head .project-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-risk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.card-foot .cell-sub {
+  margin-top: 0;
+}
+
+@media (max-width: 768px) {
+  .search,
+  .filter {
+    width: 100%;
+  }
+
+  .toolbar-spacer {
+    display: none;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .mobile-list {
+    display: block;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__sizes),
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 </style>

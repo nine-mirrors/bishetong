@@ -439,6 +439,11 @@ body::before {
   border-color: var(--line);
 }
 
+/* 弹窗在窄屏不超出视口，避免横向滚动 */
+.el-dialog {
+  max-width: calc(100vw - 32px);
+}
+
 .el-dialog__title {
   font-size: 18px;
   font-weight: 600;
@@ -637,9 +642,107 @@ button:focus-visible,
   background: transparent;
 }
 
-/* 系统开启“减少动态效果”时只关闭平滑滚动，背景与页面动效保留，避免整站变成静态 */
+/* 系统开启“减少动态效果”：减弱而非全灭
+   保留透明度/颜色反馈，移除位移、缩放、模糊与无限循环装饰动效 */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto !important;
   }
+
+  *,
+  *::before,
+  *::after {
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
+    transition-duration: 0.18s !important;
+  }
+
+  .page-enter-active,
+  .page-leave-active {
+    transition: opacity 0.18s ease !important;
+  }
+
+  .page-enter-from,
+  .page-leave-to {
+    transform: none !important;
+    filter: none !important;
+  }
+
+  .page-enter-active > *,
+  .el-dialog,
+  .el-popper.is-light {
+    animation: none !important;
+  }
+
+  .kpi:hover,
+  .el-button--primary:not(.is-disabled):hover,
+  .el-button:not(.is-text):not(.is-link):active {
+    transform: none !important;
+  }
+}
+
+/* 窄屏：页头操作区换行到标题下方，避免挤压标题与分段筛选 */
+@media (max-width: 640px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+  }
+
+  .page-head-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 14px 16px;
+  }
+}
+
+/* 触屏设备保证可点区域不小于 40px */
+@media (pointer: coarse) {
+  .el-button {
+    min-height: 40px;
+  }
+
+  .el-button--small {
+    min-height: 40px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .el-input__wrapper,
+  .el-select__wrapper {
+    min-height: 40px;
+  }
+
+  .el-pagination .btn-prev,
+  .el-pagination .btn-next,
+  .el-pagination .el-pager li {
+    min-width: 40px;
+    height: 40px;
+  }
+}
+
+/* 键盘用户跳转主内容 */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 2000;
+  padding: 8px 14px;
+  border-radius: 4px;
+  background: var(--ink-900);
+  color: #fff;
+  font-size: 12.5px;
+  text-decoration: none;
+  transform: translateY(-160%);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
 }
