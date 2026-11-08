@@ -2,19 +2,26 @@
 // ── 我的盲审评阅（导师） ──
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchMyBlindReviews, submitBlindReview, downloadBlindReviewDocument } from '@/shared/api/blindReview.js'
+import {
+  fetchMyBlindReviews,
+  submitBlindReview,
+  downloadBlindReviewDocument,
+} from '@/shared/api/blindReview.js'
 import { formatDateTime } from '@/shared/utils/format.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 
 const loading = ref(false)
 const rows = ref([])
+const loadError = ref('')
 
 async function loadData() {
   loading.value = true
+  loadError.value = ''
   try {
     rows.value = await fetchMyBlindReviews()
   } catch (error) {
-    ElMessage.error(error.message)
+    loadError.value = error.message || '盲审任务加载失败'
   } finally {
     loading.value = false
   }
@@ -92,53 +99,68 @@ async function submit() {
     </header>
 
     <div v-loading="loading" class="review-list">
-      <article v-for="item in rows" :key="item.id" class="review-card">
-        <div class="review-head">
-          <span class="code num">{{ item.anonymousCode }}</span>
-          <el-tag :type="item.status === 'SUBMITTED' ? 'success' : 'warning'" effect="light" size="small">
-            {{ item.status === 'SUBMITTED' ? '已提交' : '待评阅' }}
-          </el-tag>
-        </div>
+      <ErrorState
+        v-if="loadError && !loading"
+        title="盲审任务加载失败"
+        :description="loadError"
+        @retry="loadData"
+      />
 
-        <h3 class="review-title">{{ item.project.title }}</h3>
-        <p class="review-meta num">分配时间：{{ formatDateTime(item.assignedAt) }}</p>
+      <template v-else>
+        <article v-for="item in rows" :key="item.id" class="review-card">
+          <div class="review-head">
+            <span class="code num">{{ item.anonymousCode }}</span>
+            <el-tag
+              :type="item.status === 'SUBMITTED' ? 'success' : 'warning'"
+              effect="light"
+              size="small"
+            >
+              {{ item.status === 'SUBMITTED' ? '已提交' : '待评阅' }}
+            </el-tag>
+          </div>
 
-        <div v-if="item.project.documents.length" class="doc-row">
-          <span class="doc-label">材料</span>
-          <button
-            v-for="doc in item.project.documents.slice(0, 3)"
-            :key="doc.id"
-            type="button"
-            class="doc-link"
-            :disabled="downloadingKey === `${item.id}-${doc.id}`"
-            @click="downloadMaterial(item, doc)"
-          >
-            {{ doc.fileName }}
-          </button>
-        </div>
-        <p v-else class="review-meta">该项目暂未上传评阅材料</p>
+          <h3 class="review-title">{{ item.project.title }}</h3>
+          <p class="review-meta num">分配时间：{{ formatDateTime(item.assignedAt) }}</p>
 
-        <div v-if="item.status === 'SUBMITTED'" class="result">
-          <span class="result-score num">{{ item.score }}</span>
-          <p class="result-comment">{{ item.comment }}</p>
-        </div>
+          <div v-if="item.project.documents.length" class="doc-row">
+            <span class="doc-label">材料</span>
+            <button
+              v-for="doc in item.project.documents.slice(0, 3)"
+              :key="doc.id"
+              type="button"
+              class="doc-link"
+              :disabled="downloadingKey === `${item.id}-${doc.id}`"
+              @click="downloadMaterial(item, doc)"
+            >
+              {{ doc.fileName }}
+            </button>
+          </div>
+          <p v-else class="review-meta">该项目暂未上传评阅材料</p>
 
-        <div class="review-foot">
-          <span class="num">{{ item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : '' }}</span>
-          <el-button
-            v-if="item.status !== 'SUBMITTED'"
-            type="primary"
-            size="small"
-            @click="openSubmit(item)"
-          >
-            提交评阅
-          </el-button>
-          <el-button v-else size="small" @click="openSubmit(item)">修改评阅</el-button>
-        </div>
-      </article>
+          <div v-if="item.status === 'SUBMITTED'" class="result">
+            <span class="result-score num">{{ item.score }}</span>
+            <p class="result-comment">{{ item.comment }}</p>
+          </div>
+
+          <div class="review-foot">
+            <span class="num">{{
+              item.submittedAt ? `提交于 ${formatDateTime(item.submittedAt)}` : ''
+            }}</span>
+            <el-button
+              v-if="item.status !== 'SUBMITTED'"
+              type="primary"
+              size="small"
+              @click="openSubmit(item)"
+            >
+              提交评阅
+            </el-button>
+            <el-button v-else size="small" @click="openSubmit(item)">修改评阅</el-button>
+          </div>
+        </article>
+      </template>
 
       <EmptyState
-        v-if="!loading && rows.length === 0"
+        v-if="!loading && !loadError && rows.length === 0"
         title="暂无盲审任务"
         description="教务抽取后，任务会出现在这里。"
       />
@@ -148,7 +170,13 @@ async function submit() {
       <p class="dialog-code num">{{ target?.anonymousCode }} · {{ target?.project.title }}</p>
       <el-form label-position="top">
         <el-form-item label="评分（0—100）">
-          <el-input-number v-model="form.score" :min="0" :max="100" :precision="1" controls-position="right" />
+          <el-input-number
+            v-model="form.score"
+            :min="0"
+            :max="100"
+            :precision="1"
+            controls-position="right"
+          />
         </el-form-item>
         <el-form-item label="评阅意见">
           <el-input
@@ -290,5 +318,41 @@ async function submit() {
   margin: 0 0 14px;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .review-card {
+    padding: 16px;
+  }
+
+  .review-title {
+    font-size: 14px;
+  }
+
+  .result {
+    gap: 12px;
+    padding: 10px 12px;
+  }
+
+  .review-foot {
+    gap: 12px;
+  }
+
+  .review-foot > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .review-foot :deep(.el-button) {
+    flex-shrink: 0;
+    margin-left: 0;
+  }
+
+  .doc-row {
+    row-gap: 6px;
+  }
 }
 </style>

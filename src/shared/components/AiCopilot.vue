@@ -36,7 +36,7 @@
           </div>
         </header>
 
-        <div ref="bodyRef" class="copilot-body">
+        <div ref="bodyRef" class="copilot-body" role="log" aria-live="polite" aria-label="对话记录">
           <div v-for="item in messages" :key="item.id" class="msg" :class="item.role">
             <span v-if="item.role === 'assistant'" class="msg-avatar">AI</span>
             <div class="bubble">
@@ -47,9 +47,7 @@
 
           <div v-if="typing" class="msg assistant">
             <span class="msg-avatar">AI</span>
-            <div class="bubble typing">
-              <span /><span /><span />
-            </div>
+            <div class="bubble typing"><span /><span /><span /></div>
           </div>
         </div>
 
@@ -71,10 +69,16 @@
             class="chat-input"
             rows="2"
             maxlength="500"
+            aria-label="输入问题"
             placeholder="问我流程、规则，或让我帮你起草内容…"
             @keydown.enter.exact.prevent="send()"
           />
-          <button type="button" class="send-btn" :disabled="!draft.trim() || typing" @click="send()">
+          <button
+            type="button"
+            class="send-btn"
+            :disabled="!draft.trim() || typing"
+            @click="send()"
+          >
             发送
           </button>
         </footer>
@@ -87,6 +91,7 @@
 // ── AI 悬浮球 + 抽屉式对话 ──
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
 import { aiChat, fetchAiStatus } from '@/shared/api/ai.js'
 import { useAuthStore } from '@/stores/auth.js'
@@ -104,7 +109,8 @@ const messages = ref([])
 const STORAGE_KEY = 'bishe_ai_chat'
 
 const welcome = computed(() => {
-  const base = '你好，我是毕设通助教。可以问我流程与规则，也可以让我帮你起草指导反馈、评语或合规建议。'
+  const base =
+    '你好，我是毕设通助教。可以问我流程与规则，也可以让我帮你起草指导反馈、评语或合规建议。'
   return status.value.enabled
     ? base
     : `${base}\n当前未配置 AI Key，我会用内置规则回答；配置后可进行自由对话。`
@@ -238,7 +244,17 @@ async function openCopilot() {
   loadStatus()
 }
 
-function clearChat() {
+async function clearChat() {
+  if (messages.value.length <= 1) return
+  try {
+    await ElMessageBox.confirm('清空后本次会话记录将不再保留，确认清空？', '清空对话', {
+      type: 'warning',
+      confirmButtonText: '清空',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
   resetWelcome()
 }
 
@@ -303,7 +319,9 @@ async function send(preset) {
   color: var(--jade-200);
   cursor: pointer;
   box-shadow: 0 14px 34px rgba(11, 21, 18, 0.32);
-  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s ease;
+  transition:
+    width 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s ease;
 }
 
 .ai-fab:hover {
@@ -337,7 +355,9 @@ async function send(preset) {
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  transition: max-width 0.28s ease, opacity 0.2s ease;
+  transition:
+    max-width 0.28s ease,
+    opacity 0.2s ease;
 }
 
 .ai-fab:hover .fab-label {
@@ -390,8 +410,7 @@ async function send(preset) {
   gap: 12px;
   padding: 18px 20px;
   background:
-    radial-gradient(circle at 88% -20%, rgba(123, 211, 182, 0.22), transparent 60%),
-    var(--ink-900);
+    radial-gradient(circle at 88% -20%, rgba(123, 211, 182, 0.22), transparent 60%), var(--ink-900);
   color: #e8efeb;
 }
 
@@ -443,7 +462,9 @@ async function send(preset) {
   font-size: 10.5px;
   color: rgba(232, 239, 235, 0.7);
   cursor: pointer;
-  transition: border-color 0.16s ease, color 0.16s ease;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .ghost-btn:hover {
@@ -578,7 +599,10 @@ async function send(preset) {
   font-size: 10.5px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background 0.16s ease;
 }
 
 .quick-chip:hover {
@@ -624,7 +648,9 @@ async function send(preset) {
   font-size: 12px;
   color: #e8efeb;
   cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
 }
 
 .send-btn:hover:not(:disabled) {

@@ -35,7 +35,7 @@ const demoAccounts = [
 ]
 
 async function handleSubmit() {
-  if (!formRef.value) return
+  if (loading.value || !formRef.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
@@ -81,7 +81,7 @@ function openRegister() {
 }
 
 async function submitRegister() {
-  if (!registerRef.value) return
+  if (registering.value || !registerRef.value) return
   const valid = await registerRef.value.validate().catch(() => false)
   if (!valid) return
 
@@ -187,7 +187,9 @@ async function submitRegister() {
             />
           </el-form-item>
 
-          <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
+          <p v-if="errorMessage" class="error" role="alert" aria-live="polite">
+            {{ errorMessage }}
+          </p>
 
           <el-button class="submit" type="primary" :loading="loading" @click="handleSubmit">
             登录
@@ -231,7 +233,12 @@ async function submitRegister() {
           <el-input v-model="registerForm.email" placeholder="name@school.edu" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
-          <el-input v-model="registerForm.password" type="password" show-password placeholder="至少 6 位" />
+          <el-input
+            v-model="registerForm.password"
+            type="password"
+            show-password
+            placeholder="至少 6 位"
+          />
         </el-form-item>
         <el-form-item label="学号">
           <el-input v-model="registerForm.studentNo" maxlength="20" />
@@ -242,7 +249,9 @@ async function submitRegister() {
       </el-form>
       <template #footer>
         <el-button @click="registerVisible = false">取消</el-button>
-        <el-button type="primary" :loading="registering" @click="submitRegister">注册并登录</el-button>
+        <el-button type="primary" :loading="registering" @click="submitRegister"
+          >注册并登录</el-button
+        >
       </template>
     </el-dialog>
   </div>
@@ -264,8 +273,7 @@ async function submitRegister() {
   padding: 36px 56px 32px;
   background:
     radial-gradient(circle at 82% 8%, rgba(123, 211, 182, 0.16), transparent 42%),
-    radial-gradient(circle at 12% 92%, rgba(14, 122, 99, 0.22), transparent 46%),
-    var(--ink-900);
+    radial-gradient(circle at 12% 92%, rgba(14, 122, 99, 0.22), transparent 46%), var(--ink-900);
   color: #e8efeb;
   overflow: hidden;
 }
@@ -640,7 +648,9 @@ async function submitRegister() {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background 0.16s ease, padding-left 0.16s ease;
+  transition:
+    background 0.16s ease,
+    padding-left 0.16s ease;
 }
 
 .demo-item:hover {

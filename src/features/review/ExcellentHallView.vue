@@ -1,23 +1,30 @@
 <script setup>
 // ── 优秀论文展示 ──
 import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { fetchAwards } from '@/shared/api/excellent.js'
 import { formatDate } from '@/shared/utils/format.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 
 const loading = ref(false)
 const awards = ref([])
+const loadError = ref('')
 
 async function loadData() {
   loading.value = true
+  loadError.value = ''
   try {
     awards.value = await fetchAwards()
   } catch (error) {
-    ElMessage.error(error.message)
+    loadError.value = error.message || '优秀论文加载失败'
   } finally {
     loading.value = false
   }
+}
+
+function awardYear(value) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.getFullYear()
 }
 
 onMounted(loadData)
@@ -36,13 +43,17 @@ onMounted(loadData)
       </div>
     </header>
 
-    <div v-loading="loading" class="award-grid">
+    <div v-if="loadError && !loading" class="panel">
+      <ErrorState title="优秀论文加载失败" :description="loadError" @retry="loadData" />
+    </div>
+
+    <div v-else v-loading="loading" class="award-grid">
       <article v-for="award in awards" :key="award.id" class="award-card">
         <div class="award-top">
           <span class="award-level" :class="award.level.toLowerCase()">
             {{ award.level === 'SCHOOL' ? '校级优秀论文' : '院级优秀论文' }}
           </span>
-          <span class="award-year num">{{ new Date(award.awardedAt).getFullYear() }}</span>
+          <span class="award-year num">{{ awardYear(award.awardedAt) }}</span>
         </div>
         <h3 class="award-title">{{ award.project.title }}</h3>
         <p class="award-meta">
@@ -83,7 +94,9 @@ onMounted(loadData)
   border: 1px solid var(--line);
   border-radius: 5px;
   box-shadow: var(--shadow-sm);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .award-card:hover {
@@ -162,6 +175,20 @@ onMounted(loadData)
 @media (max-width: 900px) {
   .award-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .award-grid {
+    gap: 12px;
+  }
+
+  .award-card {
+    padding: 18px;
+  }
+
+  .award-title {
+    font-size: 15.5px;
   }
 }
 </style>
