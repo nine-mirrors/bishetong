@@ -51,6 +51,7 @@ let busyTimer = 0
 let leftTimer = 0
 let started = false
 let visible = false
+let lastHoverTarget = null
 
 const target = { x: 0, y: 0 }
 const ringPos = { x: 0, y: 0 }
@@ -73,6 +74,7 @@ function applyPosition(element, x, y) {
 }
 
 function render() {
+  raf = 0
   ringPos.x += (target.x - ringPos.x) * 0.28
   ringPos.y += (target.y - ringPos.y) * 0.28
   dotPos.x += (target.x - dotPos.x) * 0.62
@@ -89,7 +91,17 @@ function render() {
     applyPosition(labelEl.value, lx, ly)
   }
 
-  raf = requestAnimationFrame(render)
+  // 指针静止后（位置已收敛）暂停逐帧渲染，避免空闲时持续占用主线程
+  const settled =
+    Math.abs(target.x - ringPos.x) < 0.1 &&
+    Math.abs(target.y - ringPos.y) < 0.1 &&
+    Math.abs(target.x - auraPos.x) < 0.1 &&
+    Math.abs(target.y - auraPos.y) < 0.1
+  if (visible && !settled) raf = requestAnimationFrame(render)
+}
+
+function startRender() {
+  if (!raf && visible) raf = requestAnimationFrame(render)
 }
 
 function syncPositions() {
@@ -113,6 +125,7 @@ function show() {
   if (!layer.value || visible) return
   visible = true
   layer.value.style.opacity = '1'
+  startRender()
 }
 
 function hide() {
@@ -139,7 +152,10 @@ function applyState() {
   const isDisabled = flags.disabled && !isText
   const isPointer = flags.pointer && !isText && !isDisabled
 
-  element.classList.toggle('is-pointer', isPointer && !flags.loading && !flags.right && !flags.middle)
+  element.classList.toggle(
+    'is-pointer',
+    isPointer && !flags.loading && !flags.right && !flags.middle,
+  )
   element.classList.toggle('is-text', isText)
   element.classList.toggle('is-loading', flags.loading)
   element.classList.toggle('is-right', flags.right)
@@ -159,9 +175,7 @@ function updateHover(element) {
       'textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], input[type="url"], input[type="tel"]',
     ),
   )
-  flags.disabled = Boolean(
-    element.closest('button:disabled, [aria-disabled="true"], .is-disabled'),
-  )
+  flags.disabled = Boolean(element.closest('button:disabled, [aria-disabled="true"], .is-disabled'))
   flags.drag = Boolean(
     element.closest('[draggable="true"], .el-slider__button, .el-slider__runway'),
   )
@@ -174,13 +188,13 @@ function updateHover(element) {
 }
 
 function detectBusy() {
-  if (!layer.value) return
+  if (!visible || !layer.value) return
   const maskBusy = [...document.querySelectorAll('.el-loading-mask')].some(
     (item) => item.offsetParent !== null && getComputedStyle(item).display !== 'none',
   )
   flags.loading = Boolean(
     maskBusy ||
-      document.querySelector('.route-progress.active, .el-button.is-loading, [aria-busy="true"]'),
+    document.querySelector('.route-progress.active, .el-button.is-loading, [aria-busy="true"]'),
   )
   applyState()
 }
@@ -190,7 +204,12 @@ function onMouseMove(event) {
   document.documentElement.classList.add('has-custom-cursor')
   target.x = event.clientX
   target.y = event.clientY
-  updateHover(event.target)
+
+  // 仅在命中的元素变化时重新计算状态，避免每次移动都做 6 次 closest 遍历
+  if (event.target !== lastHoverTarget) {
+    lastHoverTarget = event.target
+    updateHover(event.target)
+  }
 
   if (!started) {
     started = true
@@ -203,6 +222,7 @@ function onMouseMove(event) {
   }
 
   show()
+  startRender()
 }
 
 function spawnRipple(event, button) {
@@ -267,6 +287,8 @@ function onWindowBlur() {
 
 onMounted(() => {
   if (!window.matchMedia('(pointer: fine)').matches) return
+  // 用户偏好减少动态效果时，保留系统原生指针
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
   enabled.value = true
 
@@ -278,7 +300,6 @@ onMounted(() => {
   window.addEventListener('blur', onWindowBlur)
 
   busyTimer = window.setInterval(detectBusy, 350)
-  raf = requestAnimationFrame(render)
 })
 
 onBeforeUnmount(() => {
@@ -438,7 +459,10 @@ onBeforeUnmount(() => {
   line-height: 1.2;
   white-space: nowrap;
   opacity: 0;
-  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .cursor-layer.has-label .cursor-label {

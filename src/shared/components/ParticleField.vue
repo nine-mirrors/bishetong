@@ -21,14 +21,22 @@ const canvas = ref(null)
 
 let ctx = null
 let raf = 0
+let running = false
 let width = 0
 let height = 0
 let dpr = 1
 let particles = []
 let resizeObserver = null
+let intersectionObserver = null
 let parent = null
-let visible = true
+let onScreen = true
 const mouse = { x: -9999, y: -9999, active: false }
+
+const motionQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null
+let reduced = motionQuery?.matches ?? false
 
 const palette = () =>
   props.variant === 'dark'
@@ -71,7 +79,7 @@ function resize() {
   canvas.value.style.height = `${height}px`
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   seed()
-  draw(true)
+  drawFrame()
 }
 
 function step() {
@@ -102,7 +110,7 @@ function step() {
   }
 }
 
-function draw(once = false) {
+function drawFrame() {
   if (!ctx || width === 0) return
   const p = palette()
   const time = performance.now() * 0.001
@@ -139,7 +147,10 @@ function draw(once = false) {
     }
 
     const glow = ctx.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, 96)
-    glow.addColorStop(0, props.variant === 'dark' ? 'rgba(123, 211, 182, 0.18)' : 'rgba(14, 122, 99, 0.09)')
+    glow.addColorStop(
+      0,
+      props.variant === 'dark' ? 'rgba(123, 211, 182, 0.18)' : 'rgba(14, 122, 99, 0.09)',
+    )
     glow.addColorStop(1, 'rgba(0, 0, 0, 0)')
     ctx.fillStyle = glow
     ctx.fillRect(mouse.x - 96, mouse.y - 96, 192, 192)
@@ -155,13 +166,30 @@ function draw(once = false) {
     ctx.fill()
   }
   ctx.shadowBlur = 0
+}
 
-  if (!once) step()
-  if (visible) raf = requestAnimationFrame(() => draw())
+function frame() {
+  raf = 0
+  if (!running) return
+  step()
+  drawFrame()
+  raf = requestAnimationFrame(frame)
+}
+
+function start() {
+  if (running || reduced || !onScreen || document.hidden) return
+  running = true
+  raf = requestAnimationFrame(frame)
+}
+
+function stop() {
+  running = false
+  if (raf) cancelAnimationFrame(raf)
+  raf = 0
 }
 
 function onMouseMove(event) {
-  if (!root.value) return
+  if (reduced || !root.value) return
   const rect = root.value.getBoundingClientRect()
   mouse.x = event.clientX - rect.left
   mouse.y = event.clientY - rect.top
@@ -175,10 +203,21 @@ function onMouseLeave() {
 }
 
 function onVisibility() {
-  visible = !document.hidden
-  if (visible) {
-    cancelAnimationFrame(raf)
-    raf = requestAnimationFrame(() => draw())
+  if (document.hidden) {
+    stop()
+  } else {
+    drawFrame()
+    start()
+  }
+}
+
+function onMotionPreference(event) {
+  reduced = event.matches
+  if (reduced) {
+    stop()
+    drawFrame()
+  } else {
+    start()
   }
 }
 
@@ -195,19 +234,31 @@ onMounted(() => {
     parent.addEventListener('mouseleave', onMouseLeave, { passive: true })
   }
   document.addEventListener('visibilitychange', onVisibility)
+  motionQuery?.addEventListener('change', onMotionPreference)
 
   resize()
-  raf = requestAnimationFrame(() => draw())
+
+  if (!reduced && root.value) {
+    intersectionObserver = new IntersectionObserver((entries) => {
+      onScreen = entries[0]?.isIntersecting ?? true
+      if (onScreen) start()
+      else stop()
+    })
+    intersectionObserver.observe(root.value)
+  }
+  start()
 })
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(raf)
+  stop()
   resizeObserver?.disconnect()
+  intersectionObserver?.disconnect()
   if (parent) {
     parent.removeEventListener('mousemove', onMouseMove)
     parent.removeEventListener('mouseleave', onMouseLeave)
   }
   document.removeEventListener('visibilitychange', onVisibility)
+  motionQuery?.removeEventListener('change', onMotionPreference)
 })
 </script>
 
