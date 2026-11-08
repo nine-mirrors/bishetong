@@ -1,30 +1,49 @@
 <script setup>
 // ── 审计日志（教务） ──
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchLogs } from '@/shared/api/log.js'
-import {
-  ACTION_LABELS,
-  ACTION_OPTIONS,
-  ROLE,
-  TARGET_TYPE_LABELS,
-} from '@/shared/types/dict.js'
+import { ACTION_LABELS, ACTION_OPTIONS, ROLE, TARGET_TYPE_LABELS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
 
+const route = useRoute()
+const router = useRouter()
+
 const loading = ref(false)
+const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({ action: '', page: 1, pageSize: 20 })
+const query = reactive({ action: String(route.query.action || ''), page: 1, pageSize: 20 })
+
+function applyRouteQuery() {
+  query.action = String(route.query.action || '')
+  query.page = Math.max(1, Number(route.query.page) || 1)
+}
+
+function querySnapshot() {
+  return JSON.stringify({ action: query.action, page: query.page })
+}
+
+function syncUrl() {
+  const next = {}
+  if (query.action) next.action = query.action
+  if (query.page > 1) next.page = String(query.page)
+  router.replace({ query: next }).catch(() => {})
+}
 
 async function loadLogs() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchLogs(query)
     rows.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    loadError.value = error.message || '审计日志加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -32,15 +51,27 @@ async function loadLogs() {
 
 function handleSearch() {
   query.page = 1
+  syncUrl()
   loadLogs()
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadLogs()
 }
 
+applyRouteQuery()
 onMounted(loadLogs)
+
+watch(
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadLogs()
+  },
+)
 </script>
 
 <template>
@@ -57,7 +88,13 @@ onMounted(loadLogs)
     </header>
 
     <div class="toolbar">
-      <el-select v-model="query.action" class="filter" placeholder="全部动作" @change="handleSearch">
+      <el-select
+        v-model="query.action"
+        class="filter"
+        placeholder="全部动作"
+        aria-label="按操作类型筛选"
+        @change="handleSearch"
+      >
         <el-option
           v-for="item in ACTION_OPTIONS"
           :key="item.value"
@@ -79,7 +116,11 @@ onMounted(loadLogs)
         <span class="panel-note">只读，不可编辑</span>
       </div>
 
-      <div class="table-wrap">
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="审计日志加载失败" :description="loadError" @retry="loadLogs" />
+      </div>
+
+      <div v-show="!loadError" class="table-wrap">
         <el-table v-loading="loading" :data="rows" empty-text="暂无操作记录">
           <template #empty>
             <EmptyState title="暂无操作记录" description="系统产生业务操作后，这里会自动留痕。" />
@@ -120,7 +161,29 @@ onMounted(loadLogs)
         </el-table>
       </div>
 
-      <div class="panel-foot">
+      <div v-show="!loadError" v-loading="loading" class="mobile-list">
+        <article v-for="row in rows" :key="row.id" class="log-card">
+          <div class="log-card-head">
+            <span class="action">
+              <span class="action-dot" />
+              {{ ACTION_LABELS[row.action] || row.action }}
+            </span>
+            <span class="date num">{{ formatDateTime(row.createdAt) }}</span>
+          </div>
+          <p class="cell-sub">
+            {{ row.user?.name || '已删除用户' }} · {{ ROLE[row.user?.role]?.label || '—' }} ·
+            {{ TARGET_TYPE_LABELS[row.targetType] || row.targetType }}
+          </p>
+          <p class="object-id num" :title="row.targetId">ID {{ row.targetId }}</p>
+        </article>
+        <EmptyState
+          v-if="!loading && rows.length === 0"
+          title="暂无操作记录"
+          description="系统产生业务操作后，这里会自动留痕。"
+        />
+      </div>
+
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, prev, pager, next"
@@ -209,11 +272,60 @@ onMounted(loadLogs)
 .object-id {
   font-size: 10.5px;
   color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+.mobile-list {
+  display: none;
+  padding: 0 16px;
+}
+
+.log-card {
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.log-card:last-of-type {
+  border-bottom: none;
+}
+
+.log-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.log-card .object-id {
+  margin: 6px 0 0;
 }
 
 @media (max-width: 768px) {
   .filter {
-    width: 150px;
+    width: 100%;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .mobile-list {
+    display: block;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
   }
 }
 </style>

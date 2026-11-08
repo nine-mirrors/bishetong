@@ -12,6 +12,7 @@ import { aiAssist } from '@/shared/api/ai.js'
 import { formatDateTime } from '@/shared/utils/format.js'
 import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -23,9 +24,11 @@ const props = defineProps({
 const loading = ref(false)
 const grade = ref(null)
 const compliance = ref(null)
+const loadError = ref('')
 
 async function loadData() {
   loading.value = true
+  loadError.value = ''
   try {
     const [gradeData, complianceData] = await Promise.all([
       fetchGrade(props.projectId),
@@ -34,7 +37,7 @@ async function loadData() {
     grade.value = gradeData
     compliance.value = complianceData
   } catch (error) {
-    ElMessage.error(error.message)
+    loadError.value = error.message || '加载成绩与合规信息失败'
   } finally {
     loading.value = false
   }
@@ -98,6 +101,18 @@ const previewLevel = computed(() => {
 })
 
 async function submitGrade() {
+  const { advisorScore, reviewerScore, defenseScore } = form
+  if (advisorScore === null || reviewerScore === null || defenseScore === null) {
+    ElMessage.warning('请先填写导师、评阅、答辩三项评分')
+    return
+  }
+  const invalid = [advisorScore, reviewerScore, defenseScore].some(
+    (score) => score < 0 || score > 100,
+  )
+  if (invalid) {
+    ElMessage.warning('评分需在 0 - 100 之间')
+    return
+  }
   saving.value = true
   try {
     grade.value = await saveGrade(props.projectId, {
@@ -141,6 +156,31 @@ async function handlePublish() {
 
 const published = computed(() => grade.value?.status === 'PUBLISHED')
 
+// ── 查重率阈值提示 ──
+const PLAGIARISM_WARN = 15
+const PLAGIARISM_DANGER = 30
+
+function plagiarismTone(rate) {
+  if (rate === null || rate === undefined) return ''
+  if (rate >= PLAGIARISM_DANGER) return 'danger'
+  if (rate >= PLAGIARISM_WARN) return 'warning'
+  return ''
+}
+
+const plagiarismHint = computed(() => {
+  const tone = plagiarismTone(grade.value?.plagiarismRate)
+  if (tone === 'danger') return '查重率偏高，建议复核后再发布'
+  if (tone === 'warning') return '查重率接近警戒线，请留意'
+  return ''
+})
+
+const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
+const formPlagiarismHint = computed(() => {
+  if (formPlagiarismTone.value === 'danger') return '超过 30%，通常需要整改后重新查重'
+  if (formPlagiarismTone.value === 'warning') return '超过 15%，请确认是否在学校允许范围内'
+  return ''
+})
+
 // ── AI 合规建议 ──
 const aiVisible = ref(false)
 const aiLoading = ref(false)
@@ -164,105 +204,124 @@ async function generateAdvice() {
 
 <template>
   <div v-loading="loading" class="grade-wrap">
-    <section v-if="compliance" class="panel">
-      <div class="panel-head">
-        <div class="panel-title">
-          <h2 class="section-title">毕业设计合规检查</h2>
-          <span class="panel-count num">{{ compliance.score }} / 100</span>
+    <div v-if="loadError && !loading" class="grade-error">
+      <ErrorState title="成绩与合规信息加载失败" :description="loadError" @retry="loadData" />
+    </div>
+    <template v-else>
+      <section v-if="compliance" class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <h2 class="section-title">毕业设计合规检查</h2>
+            <span class="panel-count num">{{ compliance.score }} / 100</span>
+          </div>
+          <div class="head-actions">
+            <el-button v-if="canManage || isAdmin" size="small" @click="generateAdvice">AI 建议</el-button>
+            <el-tag :type="complianceTagType" effect="light">{{ compliance.levelLabel }}</el-tag>
+          </div>
         </div>
-        <div class="head-actions">
-          <el-button v-if="canManage || isAdmin" size="small" @click="generateAdvice">AI 建议</el-button>
-          <el-tag :type="complianceTagType" effect="light">{{ compliance.levelLabel }}</el-tag>
-        </div>
-      </div>
 
-      <div class="compliance-body">
-        <div class="compliance-bar">
-          <span class="compliance-fill" :style="{ width: `${compliance.score}%` }" />
-        </div>
+        <div class="compliance-body">
+          <div class="compliance-bar">
+            <span class="compliance-fill" :style="{ width: `${compliance.score}%` }" />
+          </div>
 
-        <ul class="checklist">
-          <li v-for="factor in compliance.factors" :key="factor.key" class="check-item">
-            <span class="check-dot" :class="{ passed: factor.passed }" />
-            <div class="check-main">
-              <div class="check-head">
-                <span class="check-label">{{ factor.label }}</span>
-                <span class="check-weight num">{{ factor.weight }} 分</span>
+          <ul class="checklist">
+            <li v-for="factor in compliance.factors" :key="factor.key" class="check-item">
+              <span class="check-dot" :class="{ passed: factor.passed }" />
+              <div class="check-main">
+                <div class="check-head">
+                  <span class="check-label">{{ factor.label }}</span>
+                  <span class="check-weight num">{{ factor.weight }} 分</span>
+                </div>
+                <p v-if="!factor.passed" class="check-advice">{{ factor.advice }}</p>
               </div>
-              <p v-if="!factor.passed" class="check-advice">{{ factor.advice }}</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <h2 class="section-title">评阅与答辩成绩</h2>
+            <el-tag v-if="grade" :type="published ? 'success' : 'info'" effect="light" size="small">
+              {{ published ? '已发布' : '草稿' }}
+            </el-tag>
+          </div>
+          <div class="head-actions">
+            <el-button v-if="canManage && !published" type="primary" size="small" @click="openEdit">
+              {{ grade ? '编辑成绩' : '录入成绩' }}
+            </el-button>
+            <el-button
+              v-if="isAdmin && grade && !published"
+              size="small"
+              :loading="publishing"
+              @click="handlePublish"
+            >
+              发布成绩
+            </el-button>
+          </div>
+        </div>
+
+        <div v-if="grade" class="grade-body">
+          <div class="score-grid">
+            <div class="score-item">
+              <span class="score-label">导师评分</span>
+              <strong class="num">{{ grade.advisorScore ?? '—' }}</strong>
+              <span class="score-weight num">30%</span>
             </div>
-          </li>
-        </ul>
-      </div>
-    </section>
+            <div class="score-item">
+              <span class="score-label">评阅评分</span>
+              <strong class="num">{{ grade.reviewerScore ?? '—' }}</strong>
+              <span class="score-weight num">30%</span>
+            </div>
+            <div class="score-item">
+              <span class="score-label">答辩评分</span>
+              <strong class="num">{{ grade.defenseScore ?? '—' }}</strong>
+              <span class="score-weight num">40%</span>
+            </div>
+            <div class="score-item total">
+              <span class="score-label">总评</span>
+              <strong class="num">
+                <AnimatedNumber v-if="grade.finalScore !== null" :value="grade.finalScore" :decimals="1" />
+                <template v-else>—</template>
+              </strong>
+              <span class="score-weight">{{ grade.level || '待计算' }}</span>
+            </div>
+          </div>
 
-    <section class="panel">
-      <div class="panel-head">
-        <div class="panel-title">
-          <h2 class="section-title">评阅与答辩成绩</h2>
-          <el-tag v-if="grade" :type="published ? 'success' : 'info'" effect="light" size="small">
-            {{ published ? '已发布' : '草稿' }}
-          </el-tag>
-        </div>
-        <div class="head-actions">
-          <el-button v-if="canManage && !published" type="primary" size="small" @click="openEdit">
-            {{ grade ? '编辑成绩' : '录入成绩' }}
-          </el-button>
-          <el-button
-            v-if="isAdmin && grade && !published"
-            size="small"
-            :loading="publishing"
-            @click="handlePublish"
+          <dl class="grade-facts">
+            <div>
+              <dt>查重率</dt>
+              <dd class="num" :class="plagiarismTone(grade.plagiarismRate)">
+                {{ grade.plagiarismRate ?? '—' }}%
+              </dd>
+            </div>
+            <div><dt>答辩组</dt><dd>{{ grade.defenseGroup || '—' }}</dd></div>
+            <div><dt>答辩地点</dt><dd>{{ grade.defenseLocation || '—' }}</dd></div>
+            <div><dt>答辩时间</dt><dd class="num">{{ grade.defenseAt ? formatDateTime(grade.defenseAt) : '—' }}</dd></div>
+            <div v-if="published"><dt>发布时间</dt><dd class="num">{{ formatDateTime(grade.publishedAt) }}</dd></div>
+          </dl>
+
+          <p
+            v-if="plagiarismHint"
+            class="plagiarism-alert"
+            :class="plagiarismTone(grade.plagiarismRate)"
+            role="status"
           >
-            发布成绩
-          </el-button>
-        </div>
-      </div>
-
-      <div v-if="grade" class="grade-body">
-        <div class="score-grid">
-          <div class="score-item">
-            <span class="score-label">导师评分</span>
-            <strong class="num">{{ grade.advisorScore ?? '—' }}</strong>
-            <span class="score-weight num">30%</span>
-          </div>
-          <div class="score-item">
-            <span class="score-label">评阅评分</span>
-            <strong class="num">{{ grade.reviewerScore ?? '—' }}</strong>
-            <span class="score-weight num">30%</span>
-          </div>
-          <div class="score-item">
-            <span class="score-label">答辩评分</span>
-            <strong class="num">{{ grade.defenseScore ?? '—' }}</strong>
-            <span class="score-weight num">40%</span>
-          </div>
-          <div class="score-item total">
-            <span class="score-label">总评</span>
-            <strong class="num">
-              <AnimatedNumber v-if="grade.finalScore !== null" :value="grade.finalScore" :decimals="1" />
-              <template v-else>—</template>
-            </strong>
-            <span class="score-weight">{{ grade.level || '待计算' }}</span>
-          </div>
+            <span class="alert-dot" aria-hidden="true" />{{ plagiarismHint }}
+          </p>
         </div>
 
-        <dl class="grade-facts">
-          <div><dt>查重率</dt><dd class="num">{{ grade.plagiarismRate ?? '—' }}%</dd></div>
-          <div><dt>答辩组</dt><dd>{{ grade.defenseGroup || '—' }}</dd></div>
-          <div><dt>答辩地点</dt><dd>{{ grade.defenseLocation || '—' }}</dd></div>
-          <div><dt>答辩时间</dt><dd class="num">{{ grade.defenseAt ? formatDateTime(grade.defenseAt) : '—' }}</dd></div>
-          <div v-if="published"><dt>发布时间</dt><dd class="num">{{ formatDateTime(grade.publishedAt) }}</dd></div>
-        </dl>
-      </div>
-
-      <EmptyState
-        v-else-if="!loading"
-        :title="isStudent ? '成绩尚未发布' : '尚未录入成绩'"
-        :description="isStudent ? '答辩与评阅完成后，教务会统一发布成绩。' : '录入导师评分、评阅评分与答辩评分后，系统自动计算总评。'"
-        :action-text="canManage ? '录入成绩' : ''"
-        @action="openEdit"
-      />
-    </section>
+        <EmptyState
+          v-else-if="!loading"
+          :title="isStudent ? '成绩尚未发布' : '尚未录入成绩'"
+          :description="isStudent ? '答辩与评阅完成后，教务会统一发布成绩。' : '录入导师评分、评阅评分与答辩评分后，系统自动计算总评。'"
+          :action-text="canManage ? '录入成绩' : ''"
+          @action="openEdit"
+        />
+      </section>
+    </template>
 
     <el-dialog v-model="aiVisible" title="AI 合规改进建议" width="520px">
       <div v-loading="aiLoading" class="ai-advice">
@@ -307,6 +366,9 @@ async function generateAdvice() {
             />
           </el-form-item>
         </div>
+        <p v-if="formPlagiarismHint" class="plagiarism-hint" :class="formPlagiarismTone">
+          {{ formPlagiarismHint }}
+        </p>
 
         <div class="form-grid">
           <el-form-item label="答辩组">
@@ -554,6 +616,64 @@ async function generateAdvice() {
 .preview-level {
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
+.plagiarism-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--border-radius-base);
+  background: var(--surface-soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.plagiarism-alert.warning {
+  border-color: rgba(217, 152, 38, 0.4);
+  background: rgba(217, 152, 38, 0.08);
+  color: var(--amber-600);
+}
+
+.plagiarism-alert.danger {
+  border-color: rgba(176, 74, 49, 0.4);
+  background: rgba(176, 74, 49, 0.08);
+  color: var(--clay-600);
+}
+
+.alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.plagiarism-hint {
+  margin: -4px 0 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+
+.plagiarism-hint.warning {
+  color: var(--amber-600);
+}
+
+.plagiarism-hint.danger {
+  color: var(--clay-600);
+}
+
+.grade-facts dd.warning {
+  color: var(--amber-600);
+}
+
+.grade-facts dd.danger {
+  color: var(--clay-600);
+  font-weight: 600;
 }
 
 @media (max-width: 900px) {

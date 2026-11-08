@@ -1,31 +1,58 @@
 <script setup>
 // ── 课题申请：学生查看 / 导师与教务审核 ──
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth.js'
 import { fetchApplications, reviewApplication } from '@/shared/api/application.js'
 import { downloadCsv } from '@/shared/api/export.js'
 import { APPLICATION_STATUS, APPLICATION_STATUS_OPTIONS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
 
+const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({ status: '', page: 1, pageSize: 10 })
+const query = reactive({ status: String(route.query.status || ''), page: 1, pageSize: 10 })
 
 const pendingCount = computed(() => rows.value.filter((row) => row.status === 'PENDING').length)
 
+function applyRouteQuery() {
+  query.status = String(route.query.status || '')
+  query.page = Math.max(1, Number(route.query.page) || 1)
+  const size = Number(route.query.pageSize)
+  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+}
+
+function querySnapshot() {
+  return JSON.stringify({ status: query.status, page: query.page, pageSize: query.pageSize })
+}
+
+function syncUrl() {
+  const next = {}
+  if (query.status) next.status = query.status
+  if (query.page > 1) next.page = String(query.page)
+  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+  router.replace({ query: next }).catch(() => {})
+}
+
 async function loadApplications() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchApplications(query)
     rows.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    loadError.value = error.message || '申请记录加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -33,17 +60,20 @@ async function loadApplications() {
 
 function handleSearch() {
   query.page = 1
+  syncUrl()
   loadApplications()
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadApplications()
 }
 
 function handleSizeChange(size) {
   query.pageSize = size
   query.page = 1
+  syncUrl()
   loadApplications()
 }
 
@@ -61,7 +91,17 @@ async function handleExport() {
   }
 }
 
+applyRouteQuery()
 onMounted(loadApplications)
+
+watch(
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadApplications()
+  },
+)
 
 // ── 审核 ──
 const reviewVisible = ref(false)
@@ -121,7 +161,13 @@ async function submitReview() {
     </header>
 
     <div class="toolbar">
-      <el-select v-model="query.status" class="status-select" placeholder="全部状态" @change="handleSearch">
+      <el-select
+        v-model="query.status"
+        class="status-select"
+        placeholder="全部状态"
+        aria-label="按申请状态筛选"
+        @change="handleSearch"
+      >
         <el-option
           v-for="item in APPLICATION_STATUS_OPTIONS"
           :key="item.value"
@@ -144,12 +190,20 @@ async function submitReview() {
         <span class="panel-note">按提交时间倒序</span>
       </div>
 
-      <div class="table-wrap">
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="申请记录加载失败" :description="loadError" @retry="loadApplications" />
+      </div>
+
+      <div v-show="!loadError" class="table-wrap">
         <el-table v-loading="loading" :data="rows" empty-text="暂无申请记录">
           <template #empty>
             <EmptyState
               :title="auth.canManage ? '暂无待审核申请' : '还没有提交过申请'"
-              :description="auth.canManage ? '学生提交申请后会出现在这里。' : '去课题中心选择感兴趣的课题并提交申请。'"
+              :description="
+                auth.canManage
+                  ? '学生提交申请后会出现在这里。'
+                  : '去课题中心选择感兴趣的课题并提交申请。'
+              "
             />
           </template>
           <el-table-column label="学生" width="170">
@@ -202,8 +256,12 @@ async function submitReview() {
           <el-table-column v-if="auth.canManage" label="操作" width="140" align="right">
             <template #default="{ row }">
               <template v-if="row.status === 'PENDING'">
-                <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')">通过</el-button>
-                <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')">退回</el-button>
+                <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')"
+                  >通过</el-button
+                >
+                <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')"
+                  >退回</el-button
+                >
               </template>
               <span v-else class="cell-sub">已处理</span>
             </template>
@@ -211,7 +269,47 @@ async function submitReview() {
         </el-table>
       </div>
 
-      <div class="panel-foot">
+      <div v-show="!loadError" v-loading="loading" class="mobile-list">
+        <article v-for="row in rows" :key="row.id" class="app-card">
+          <div class="app-card-head">
+            <div class="student">
+              <span class="student-avatar">{{ initial(row.student.name) }}</span>
+              <div>
+                <div class="cell-main">{{ row.student.name }}</div>
+                <div class="cell-sub num">{{ row.student.studentNo || '—' }}</div>
+              </div>
+            </div>
+            <el-tag :type="APPLICATION_STATUS[row.status].elType" effect="light">
+              {{ APPLICATION_STATUS[row.status].label }}
+            </el-tag>
+          </div>
+          <p class="app-topic">{{ row.topic.title }}</p>
+          <p class="cell-sub">
+            导师 {{ row.topic.advisor.name }} · {{ formatDateTime(row.createdAt) }}
+          </p>
+          <p class="statement app-statement">{{ row.statement }}</p>
+          <p v-if="row.reviewComment" class="app-comment">审核意见：{{ row.reviewComment }}</p>
+          <div v-if="auth.canManage && row.status === 'PENDING'" class="app-actions">
+            <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')"
+              >通过</el-button
+            >
+            <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')"
+              >退回</el-button
+            >
+          </div>
+        </article>
+        <EmptyState
+          v-if="!loading && rows.length === 0"
+          :title="auth.canManage ? '暂无待审核申请' : '还没有提交过申请'"
+          :description="
+            auth.canManage
+              ? '学生提交申请后会出现在这里。'
+              : '去课题中心选择感兴趣的课题并提交申请。'
+          "
+        />
+      </div>
+
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, sizes, prev, pager, next"
@@ -231,8 +329,12 @@ async function submitReview() {
       width="500px"
     >
       <div class="dialog-target">
-        <span class="dialog-label">{{ reviewForm.action === 'APPROVED' ? 'APPROVE' : 'REJECT' }}</span>
-        <p class="dialog-title">{{ reviewTarget?.student.name }} · {{ reviewTarget?.topic.title }}</p>
+        <span class="dialog-label">{{
+          reviewForm.action === 'APPROVED' ? 'APPROVE' : 'REJECT'
+        }}</span>
+        <p class="dialog-title">
+          {{ reviewTarget?.student.name }} · {{ reviewTarget?.topic.title }}
+        </p>
         <p class="dialog-meta">{{ reviewTarget?.statement }}</p>
       </div>
       <el-input
@@ -241,13 +343,18 @@ async function submitReview() {
         :rows="4"
         maxlength="200"
         show-word-limit
-        :placeholder="reviewForm.action === 'APPROVED' ? '可选，例如：基础不错，同意开题' : '必填，说明需要修改的地方'"
+        :placeholder="
+          reviewForm.action === 'APPROVED'
+            ? '可选，例如：基础不错，同意开题'
+            : '必填，说明需要修改的地方'
+        "
       />
       <template #footer>
         <el-button @click="reviewVisible = false">取消</el-button>
         <el-button
           :type="reviewForm.action === 'APPROVED' ? 'primary' : 'danger'"
           :loading="reviewing"
+          :disabled="reviewForm.action === 'REJECTED' && !reviewForm.reviewComment.trim()"
           @click="submitReview"
         >
           确认{{ reviewForm.action === 'APPROVED' ? '通过' : '退回' }}
@@ -382,6 +489,88 @@ async function submitReview() {
   .page-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .status-select {
+    width: 100%;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__sizes),
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
+  }
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+.mobile-list {
+  display: none;
+  padding: 0 16px;
+}
+
+.app-card {
+  padding: 16px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.app-card:last-of-type {
+  border-bottom: none;
+}
+
+.app-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.app-topic {
+  margin: 12px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.app-statement {
+  margin: 10px 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.app-comment {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--line);
+  background: var(--surface-soft);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.app-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  .mobile-list {
+    display: block;
   }
 }
 </style>

@@ -1,19 +1,22 @@
 <script setup>
 // ── 课题中心：浏览 / 发布 / 申请 ──
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
 import { applyTopic, createTopic, fetchTopics } from '@/shared/api/topic.js'
 import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDate } from '@/shared/utils/format.js'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
 const query = reactive({
@@ -23,18 +26,51 @@ const query = reactive({
   pageSize: 10,
 })
 
+let searchTimer = null
+
 const availableCount = computed(
-  () => rows.value.filter((row) => row.status === 'OPEN' && row.approvedCount < row.capacity).length,
+  () =>
+    rows.value.filter((row) => row.status === 'OPEN' && row.approvedCount < row.capacity).length,
 )
+
+function applyRouteQuery() {
+  query.keyword = String(route.query.keyword || '')
+  query.status = String(route.query.status || '')
+  query.page = Math.max(1, Number(route.query.page) || 1)
+  const size = Number(route.query.pageSize)
+  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+}
+
+function querySnapshot() {
+  return JSON.stringify({
+    keyword: query.keyword.trim(),
+    status: query.status,
+    page: query.page,
+    pageSize: query.pageSize,
+  })
+}
+
+function syncUrl() {
+  const next = {}
+  const keyword = query.keyword.trim()
+  if (keyword) next.keyword = keyword
+  if (query.status) next.status = query.status
+  if (query.page > 1) next.page = String(query.page)
+  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+  router.replace({ query: next }).catch(() => {})
+}
 
 async function loadTopics() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchTopics(query)
     rows.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    loadError.value = error.message || '课题加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -42,6 +78,18 @@ async function loadTopics() {
 
 function handleSearch() {
   query.page = 1
+  syncUrl()
+  loadTopics()
+}
+
+function handleKeywordInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(handleSearch, 300)
+}
+
+function handleStatusChange() {
+  query.page = 1
+  syncUrl()
   loadTopics()
 }
 
@@ -49,32 +97,40 @@ function handleReset() {
   query.keyword = ''
   query.status = ''
   query.page = 1
+  query.pageSize = 10
+  syncUrl()
   loadTopics()
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadTopics()
 }
 
 function handleSizeChange(size) {
   query.pageSize = size
   query.page = 1
+  syncUrl()
   loadTopics()
 }
 
+applyRouteQuery()
 onMounted(loadTopics)
 
-// 全局搜索跳转时同步关键词
+// 全局搜索跳转或浏览器前进后退时，保持筛选条件与 URL 一致
 watch(
-  () => route.query.keyword,
-  (value) => {
-    if (value === undefined) return
-    query.keyword = String(value)
-    query.page = 1
-    loadTopics()
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadTopics()
   },
 )
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
 
 // ── 学生申请 ──
 const applyVisible = ref(false)
@@ -145,7 +201,12 @@ async function submitCreate() {
 }
 
 function canApply(row) {
-  return auth.isStudent && !row.myApplication && row.status === 'OPEN' && row.approvedCount < row.capacity
+  return (
+    auth.isStudent &&
+    !row.myApplication &&
+    row.status === 'OPEN' &&
+    row.approvedCount < row.capacity
+  )
 }
 
 function applyHint(row) {
@@ -166,7 +227,11 @@ function seatPercent(row) {
         <p class="eyebrow">COURSE CATALOG</p>
         <h1 class="page-title">课题中心</h1>
         <p class="page-sub">
-          {{ auth.canManage ? '发布课题、维护名额，并审核学生提交的申请。' : '浏览导师课题，提交申请，通过后自动进入项目阶段。' }}
+          {{
+            auth.canManage
+              ? '发布课题、维护名额，并审核学生提交的申请。'
+              : '浏览导师课题，提交申请，通过后自动进入项目阶段。'
+          }}
         </p>
       </div>
       <div class="page-head-actions">
@@ -180,14 +245,20 @@ function seatPercent(row) {
         class="search"
         placeholder="搜索课题名称或简介"
         clearable
+        @input="handleKeywordInput"
         @keyup.enter="handleSearch"
-        @clear="handleSearch"
       >
         <template #prefix>
           <el-icon><Search /></el-icon>
         </template>
       </el-input>
-      <el-select v-model="query.status" class="status-select" placeholder="全部状态">
+      <el-select
+        v-model="query.status"
+        class="status-select"
+        placeholder="全部状态"
+        aria-label="按课题状态筛选"
+        @change="handleStatusChange"
+      >
         <el-option
           v-for="item in TOPIC_STATUS_OPTIONS"
           :key="item.value"
@@ -210,57 +281,103 @@ function seatPercent(row) {
         <span class="panel-note">按发布时间倒序</span>
       </div>
 
-      <div class="table-wrap">
-        <el-table v-loading="loading" :data="rows" empty-text="没有符合条件的课题">
-          <template #empty>
-            <EmptyState
-              title="没有符合条件的课题"
-              description="调整搜索条件，或由导师发布新的课题。"
-            />
-          </template>
-          <el-table-column label="课题" min-width="300">
-            <template #default="{ row }">
-              <div class="topic-title">{{ row.title }}</div>
-              <div class="topic-desc">{{ row.description }}</div>
-            </template>
-          </el-table-column>
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="课题列表加载失败" :description="loadError" @retry="loadTopics" />
+      </div>
 
-          <el-table-column label="导师" width="150">
-            <template #default="{ row }">
-              <div class="cell-main">{{ row.advisor.name }}</div>
-              <div class="cell-sub">{{ row.advisor.department || '未填写院系' }}</div>
+      <template v-else>
+        <div class="table-wrap">
+          <el-table v-loading="loading" :data="rows" empty-text="没有符合条件的课题">
+            <template #empty>
+              <EmptyState
+                title="没有符合条件的课题"
+                description="调整搜索条件，或由导师发布新的课题。"
+              />
             </template>
-          </el-table-column>
+            <el-table-column label="课题" min-width="300">
+              <template #default="{ row }">
+                <div class="topic-title">{{ row.title }}</div>
+                <div class="topic-desc">{{ row.description }}</div>
+              </template>
+            </el-table-column>
 
-          <el-table-column label="名额" width="130">
-            <template #default="{ row }">
-              <div class="seat">
-                <span class="seat-num num" :class="{ full: row.approvedCount >= row.capacity }">
-                  {{ row.approvedCount }}<i>/</i>{{ row.capacity }}
-                </span>
-                <span class="seat-track">
-                  <span class="seat-fill" :style="{ width: `${seatPercent(row)}%` }" />
-                </span>
-              </div>
-            </template>
-          </el-table-column>
+            <el-table-column label="导师" width="150">
+              <template #default="{ row }">
+                <div class="cell-main">{{ row.advisor.name }}</div>
+                <div class="cell-sub">{{ row.advisor.department || '未填写院系' }}</div>
+              </template>
+            </el-table-column>
 
-          <el-table-column label="状态" width="110">
-            <template #default="{ row }">
+            <el-table-column label="名额" width="130">
+              <template #default="{ row }">
+                <div class="seat">
+                  <span class="seat-num num" :class="{ full: row.approvedCount >= row.capacity }">
+                    {{ row.approvedCount }}<i>/</i>{{ row.capacity }}
+                  </span>
+                  <span class="seat-track">
+                    <span class="seat-fill" :style="{ width: `${seatPercent(row)}%` }" />
+                  </span>
+                </div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="TOPIC_STATUS[row.status].elType" effect="light">
+                  {{ TOPIC_STATUS[row.status].label }}
+                </el-tag>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="发布日期" width="130">
+              <template #default="{ row }">
+                <span class="date num">{{ formatDate(row.createdAt) }}</span>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="操作" width="140" align="right">
+              <template #default="{ row }">
+                <template v-if="auth.isStudent">
+                  <el-tag
+                    v-if="row.myApplication"
+                    :type="APPLICATION_STATUS[row.myApplication.status].elType"
+                    effect="plain"
+                  >
+                    {{ APPLICATION_STATUS[row.myApplication.status].label }}
+                  </el-tag>
+                  <el-button
+                    v-else-if="canApply(row)"
+                    type="primary"
+                    size="small"
+                    @click="openApply(row)"
+                  >
+                    申请课题
+                  </el-button>
+                  <span v-else class="cell-sub">{{ applyHint(row) }}</span>
+                </template>
+                <span v-else class="cell-sub">—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <div v-loading="loading" class="mobile-list">
+          <article v-for="row in rows" :key="row.id" class="topic-card">
+            <div class="topic-card-head">
+              <h3 class="topic-title">{{ row.title }}</h3>
               <el-tag :type="TOPIC_STATUS[row.status].elType" effect="light">
                 {{ TOPIC_STATUS[row.status].label }}
               </el-tag>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="发布日期" width="130">
-            <template #default="{ row }">
+            </div>
+            <p class="topic-desc">{{ row.description }}</p>
+            <div class="topic-card-meta">
+              <span>{{ row.advisor.name }} · {{ row.advisor.department || '未填写院系' }}</span>
+              <span class="num" :class="{ full: row.approvedCount >= row.capacity }">
+                {{ row.approvedCount }}/{{ row.capacity }} 人
+              </span>
+            </div>
+            <div class="topic-card-foot">
               <span class="date num">{{ formatDate(row.createdAt) }}</span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="140" align="right">
-            <template #default="{ row }">
               <template v-if="auth.isStudent">
                 <el-tag
                   v-if="row.myApplication"
@@ -269,18 +386,27 @@ function seatPercent(row) {
                 >
                   {{ APPLICATION_STATUS[row.myApplication.status].label }}
                 </el-tag>
-                <el-button v-else-if="canApply(row)" type="primary" size="small" @click="openApply(row)">
+                <el-button
+                  v-else-if="canApply(row)"
+                  type="primary"
+                  size="small"
+                  @click="openApply(row)"
+                >
                   申请课题
                 </el-button>
                 <span v-else class="cell-sub">{{ applyHint(row) }}</span>
               </template>
-              <span v-else class="cell-sub">—</span>
-            </template>
-          </el-table-column>
-        </el-table>
-      </div>
+            </div>
+          </article>
+          <EmptyState
+            v-if="!loading && rows.length === 0"
+            title="没有符合条件的课题"
+            description="调整搜索条件，或由导师发布新的课题。"
+          />
+        </div>
+      </template>
 
-      <div class="panel-foot">
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, sizes, prev, pager, next"
@@ -313,7 +439,14 @@ function seatPercent(row) {
       />
       <template #footer>
         <el-button @click="applyVisible = false">取消</el-button>
-        <el-button type="primary" :loading="applying" @click="submitApply">提交申请</el-button>
+        <el-button
+          type="primary"
+          :loading="applying"
+          :disabled="statement.trim().length < 10"
+          @click="submitApply"
+        >
+          提交申请
+        </el-button>
       </template>
     </el-dialog>
 
@@ -378,6 +511,55 @@ function seatPercent(row) {
 
 .table-wrap {
   padding: 0 20px;
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+.mobile-list {
+  display: none;
+  padding: 4px 16px 8px;
+}
+
+.topic-card {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.topic-card:last-child {
+  border-bottom: none;
+}
+
+.topic-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.topic-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.topic-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.seat-num.full,
+.topic-card-meta .full {
+  color: var(--clay-600);
 }
 
 .panel-foot {
@@ -486,13 +668,44 @@ function seatPercent(row) {
 }
 
 @media (max-width: 768px) {
-  .search {
+  .search,
+  .status-select {
     width: 100%;
   }
 
   .page-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .mobile-list {
+    display: block;
+  }
+
+  .panel-head {
+    padding: 14px 16px;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__sizes),
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
+  }
+
+  .page-head-actions {
+    width: 100%;
+  }
+
+  .page-head-actions .el-button {
+    width: 100%;
   }
 }
 </style>

@@ -16,9 +16,12 @@ const router = useRouter()
 const inputRef = ref(null)
 const keyword = ref('')
 const loading = ref(false)
+const errorMessage = ref('')
+const activeIndex = ref(-1)
 const results = ref({ topics: [], projects: [], users: [] })
 
 let timer = null
+let requestSeq = 0
 
 watch(
   () => props.modelValue,
@@ -26,6 +29,8 @@ watch(
     if (!visible) return
     keyword.value = ''
     results.value = { topics: [], projects: [], users: [] }
+    errorMessage.value = ''
+    activeIndex.value = -1
     await nextTick()
     inputRef.value?.focus()
   },
@@ -33,8 +38,12 @@ watch(
 
 watch(keyword, (value) => {
   if (timer) clearTimeout(timer)
+  errorMessage.value = ''
+  activeIndex.value = -1
   const text = value.trim()
   if (!text) {
+    requestSeq += 1
+    loading.value = false
     results.value = { topics: [], projects: [], users: [] }
     return
   }
@@ -42,14 +51,25 @@ watch(keyword, (value) => {
 })
 
 async function runSearch(text) {
+  const seq = ++requestSeq
   loading.value = true
+  errorMessage.value = ''
   try {
-    results.value = await globalSearch(text)
-  } catch {
+    const data = await globalSearch(text)
+    if (seq !== requestSeq) return
+    results.value = data
+  } catch (error) {
+    if (seq !== requestSeq) return
     results.value = { topics: [], projects: [], users: [] }
+    errorMessage.value = error?.message || '搜索服务暂时不可用，请重试。'
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
+}
+
+function retry() {
+  const text = keyword.value.trim()
+  if (text) runSearch(text)
 }
 
 const hasResults = () => {
@@ -61,6 +81,54 @@ const resultCount = computed(() => {
   const { topics, projects, users } = results.value
   return topics.length + projects.length + users.length
 })
+
+const projectOffset = computed(() => results.value.topics.length)
+const userOffset = computed(() => results.value.topics.length + results.value.projects.length)
+
+function rowId(index) {
+  return `search-result-${index}`
+}
+
+function scrollActiveIntoView() {
+  const node = document.getElementById(rowId(activeIndex.value))
+  node?.scrollIntoView({ block: 'nearest' })
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Escape') {
+    close()
+    return
+  }
+  if (!hasResults()) return
+
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % resultCount.value
+    scrollActiveIntoView()
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    activeIndex.value = (activeIndex.value - 1 + resultCount.value) % resultCount.value
+    scrollActiveIntoView()
+  } else if (event.key === 'Enter') {
+    event.preventDefault()
+    const index = activeIndex.value >= 0 ? activeIndex.value : 0
+    openResultAt(index)
+  }
+}
+
+function openResultAt(index) {
+  const { topics, projects, users } = results.value
+  if (index < topics.length) {
+    openTopic(topics[index])
+    return
+  }
+  if (index < topics.length + projects.length) {
+    openProject(projects[index - topics.length])
+    return
+  }
+  const user = users[index - topics.length - projects.length]
+  if (user) openUser(user)
+}
 
 function close() {
   emit('update:modelValue', false)
@@ -103,7 +171,9 @@ function openUser(user) {
           <p class="eyebrow">GLOBAL SEARCH</p>
           <h3 class="drawer-title">全局搜索</h3>
         </div>
-        <button type="button" class="drawer-close" @click="close">关闭</button>
+        <button type="button" class="drawer-close" aria-label="关闭搜索" @click="close">
+          关闭
+        </button>
       </header>
 
       <div class="search-box">
@@ -113,25 +183,40 @@ function openUser(user) {
           v-model="keyword"
           class="search-input"
           placeholder="搜索课题、项目或用户"
-          @keydown.esc="close"
+          role="combobox"
+          aria-label="全局搜索关键词"
+          aria-autocomplete="list"
+          aria-controls="search-result-list"
+          :aria-expanded="hasResults()"
+          :aria-activedescendant="activeIndex >= 0 ? rowId(activeIndex) : undefined"
+          @keydown="handleKeydown"
         />
         <span class="search-kbd">ESC</span>
       </div>
 
-      <div class="search-body">
+      <div id="search-result-list" class="search-body" role="listbox" aria-label="搜索结果">
         <p v-if="loading" class="search-hint">搜索中…</p>
-        <p v-else-if="!keyword.trim()" class="search-hint">输入关键词，回车或稍候自动搜索</p>
+        <div v-else-if="errorMessage" class="search-hint">
+          <p class="hint-error">{{ errorMessage }}</p>
+          <el-button size="small" @click="retry">重试</el-button>
+        </div>
+        <p v-else-if="!keyword.trim()" class="search-hint">↑↓ 选择 · Enter 打开 · Esc 关闭</p>
         <p v-else-if="!hasResults()" class="search-hint">没有找到匹配结果</p>
 
         <template v-else>
           <section v-if="results.topics.length" class="group">
             <p class="group-title">课题 · {{ results.topics.length }}</p>
             <button
-              v-for="topic in results.topics"
+              v-for="(topic, index) in results.topics"
+              :id="rowId(index)"
               :key="topic.id"
               type="button"
+              role="option"
               class="result-row"
+              :class="{ active: activeIndex === index }"
+              :aria-selected="activeIndex === index"
               @click="openTopic(topic)"
+              @mouseenter="activeIndex = index"
             >
               <span class="result-main">{{ topic.title }}</span>
               <span class="result-meta">课题</span>
@@ -141,28 +226,42 @@ function openUser(user) {
           <section v-if="results.projects.length" class="group">
             <p class="group-title">项目 · {{ results.projects.length }}</p>
             <button
-              v-for="project in results.projects"
+              v-for="(project, index) in results.projects"
+              :id="rowId(projectOffset + index)"
               :key="project.id"
               type="button"
+              role="option"
               class="result-row"
+              :class="{ active: activeIndex === projectOffset + index }"
+              :aria-selected="activeIndex === projectOffset + index"
               @click="openProject(project)"
+              @mouseenter="activeIndex = projectOffset + index"
             >
               <span class="result-main">{{ project.title }}</span>
-              <span class="result-meta">{{ project.student.name }} · {{ PROJECT_PHASE[project.currentPhase].label }}</span>
+              <span class="result-meta"
+                >{{ project.student.name }} · {{ PROJECT_PHASE[project.currentPhase].label }}</span
+              >
             </button>
           </section>
 
           <section v-if="results.users.length" class="group">
             <p class="group-title">用户 · {{ results.users.length }}</p>
             <button
-              v-for="user in results.users"
+              v-for="(user, index) in results.users"
+              :id="rowId(userOffset + index)"
               :key="user.id"
               type="button"
+              role="option"
               class="result-row"
+              :class="{ active: activeIndex === userOffset + index }"
+              :aria-selected="activeIndex === userOffset + index"
               @click="openUser(user)"
+              @mouseenter="activeIndex = userOffset + index"
             >
               <span class="result-main">{{ user.name }}</span>
-              <span class="result-meta">{{ user.email }} · {{ ROLE[user.role]?.label || user.role }}</span>
+              <span class="result-meta"
+                >{{ user.email }} · {{ ROLE[user.role]?.label || user.role }}</span
+              >
             </button>
           </section>
         </template>
@@ -207,7 +306,9 @@ function openUser(user) {
   font-size: 11px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: border-color 0.16s ease, color 0.16s ease;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
 
 .drawer-close:hover {
@@ -268,6 +369,12 @@ function openUser(user) {
   color: var(--text-faint);
 }
 
+.hint-error {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--clay-600);
+}
+
 .group {
   margin-bottom: 10px;
 }
@@ -295,7 +402,8 @@ function openUser(user) {
   cursor: pointer;
 }
 
-.result-row:hover {
+.result-row:hover,
+.result-row.active {
   background: var(--jade-100);
 }
 

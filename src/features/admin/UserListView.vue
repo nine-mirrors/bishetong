@@ -1,24 +1,22 @@
 <script setup>
 // ── 用户管理（教务） ──
-import { onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
-import {
-  createUser,
-  fetchUsers,
-  resetUserPassword,
-  updateUserStatus,
-} from '@/shared/api/user.js'
+import { createUser, fetchUsers, resetUserPassword, updateUserStatus } from '@/shared/api/user.js'
 import { ROLE, USER_ROLE_OPTIONS, USER_STATUS_OPTIONS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDate } from '@/shared/utils/format.js'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
 const query = reactive({
@@ -29,14 +27,49 @@ const query = reactive({
   pageSize: 10,
 })
 
+let searchTimer = null
+
+function applyRouteQuery() {
+  query.keyword = String(route.query.keyword || '')
+  query.role = String(route.query.role || '')
+  query.status = String(route.query.status || '')
+  query.page = Math.max(1, Number(route.query.page) || 1)
+  const size = Number(route.query.pageSize)
+  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+}
+
+function querySnapshot() {
+  return JSON.stringify({
+    keyword: query.keyword.trim(),
+    role: query.role,
+    status: query.status,
+    page: query.page,
+    pageSize: query.pageSize,
+  })
+}
+
+function syncUrl() {
+  const next = {}
+  const keyword = query.keyword.trim()
+  if (keyword) next.keyword = keyword
+  if (query.role) next.role = query.role
+  if (query.status) next.status = query.status
+  if (query.page > 1) next.page = String(query.page)
+  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+  router.replace({ query: next }).catch(() => {})
+}
+
 async function loadUsers() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchUsers(query)
     rows.value = result.list
     total.value = result.total
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    loadError.value = error.message || '用户列表加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -44,7 +77,13 @@ async function loadUsers() {
 
 function handleSearch() {
   query.page = 1
+  syncUrl()
   loadUsers()
+}
+
+function handleKeywordInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(handleSearch, 300)
 }
 
 function handleReset() {
@@ -52,32 +91,39 @@ function handleReset() {
   query.role = ''
   query.status = ''
   query.page = 1
+  query.pageSize = 10
+  syncUrl()
   loadUsers()
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadUsers()
 }
 
 function handleSizeChange(size) {
   query.pageSize = size
   query.page = 1
+  syncUrl()
   loadUsers()
 }
 
+applyRouteQuery()
 onMounted(loadUsers)
 
-// 全局搜索跳转时同步关键词
 watch(
-  () => route.query.keyword,
-  (value) => {
-    if (value === undefined) return
-    query.keyword = String(value)
-    query.page = 1
-    loadUsers()
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadUsers()
   },
 )
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
 
 async function toggleStatus(row, next) {
   if (row.id === auth.user?.id) {
@@ -205,19 +251,41 @@ async function submitReset() {
         class="search"
         placeholder="搜索姓名 / 邮箱 / 学号"
         clearable
+        @input="handleKeywordInput"
         @keyup.enter="handleSearch"
-        @clear="handleSearch"
       >
         <template #prefix>
           <el-icon><Search /></el-icon>
         </template>
       </el-input>
-      <el-select v-model="query.role" class="filter" placeholder="全部角色" @change="handleSearch">
+      <el-select
+        v-model="query.role"
+        class="filter"
+        placeholder="全部角色"
+        aria-label="按角色筛选"
+        @change="handleSearch"
+      >
         <el-option label="全部角色" value="" />
-        <el-option v-for="item in USER_ROLE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+        <el-option
+          v-for="item in USER_ROLE_OPTIONS"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
       </el-select>
-      <el-select v-model="query.status" class="filter" placeholder="全部状态" @change="handleSearch">
-        <el-option v-for="item in USER_STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+      <el-select
+        v-model="query.status"
+        class="filter"
+        placeholder="全部状态"
+        aria-label="按账号状态筛选"
+        @change="handleSearch"
+      >
+        <el-option
+          v-for="item in USER_STATUS_OPTIONS"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
       </el-select>
       <el-button type="primary" @click="handleSearch">查询</el-button>
       <el-button text @click="handleReset">重置</el-button>
@@ -234,7 +302,11 @@ async function submitReset() {
         <span class="panel-note">停用后无法登录，历史数据保留</span>
       </div>
 
-      <div class="table-wrap">
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="用户列表加载失败" :description="loadError" @retry="loadUsers" />
+      </div>
+
+      <div v-show="!loadError" class="table-wrap">
         <el-table v-loading="loading" :data="rows" empty-text="暂无用户">
           <template #empty>
             <EmptyState title="没有匹配的用户" description="调整搜索条件，或新建一个账号。" />
@@ -253,7 +325,9 @@ async function submitReset() {
 
           <el-table-column label="角色" width="100">
             <template #default="{ row }">
-              <el-tag :type="ROLE[row.role].elType" effect="light">{{ ROLE[row.role].label }}</el-tag>
+              <el-tag :type="ROLE[row.role].elType" effect="light">{{
+                ROLE[row.role].label
+              }}</el-tag>
             </template>
           </el-table-column>
 
@@ -285,13 +359,51 @@ async function submitReset() {
 
           <el-table-column label="操作" width="130" align="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openReset(row)">重置密码</el-button>
+              <el-button link type="primary" size="small" @click="openReset(row)"
+                >重置密码</el-button
+              >
             </template>
           </el-table-column>
         </el-table>
       </div>
 
-      <div class="panel-foot">
+      <div v-show="!loadError" v-loading="loading" class="mobile-list">
+        <article v-for="row in rows" :key="row.id" class="user-card">
+          <div class="user-card-head">
+            <div class="user-cell">
+              <span class="avatar">{{ row.name.slice(0, 1) }}</span>
+              <div>
+                <div class="cell-main">{{ row.name }}</div>
+                <div class="cell-sub">{{ row.email }}</div>
+              </div>
+            </div>
+            <el-tag :type="ROLE[row.role].elType" effect="light">{{ ROLE[row.role].label }}</el-tag>
+          </div>
+          <div class="user-card-meta">
+            <span class="cell-sub num">{{ row.studentNo || '—' }}</span>
+            <span class="cell-sub">{{ row.department || '—' }}</span>
+            <span class="cell-sub num">创建 {{ formatDate(row.createdAt) }}</span>
+          </div>
+          <div class="user-card-foot">
+            <el-switch
+              :model-value="row.isActive"
+              :disabled="row.id === auth.user?.id"
+              inline-prompt
+              active-text="启用"
+              inactive-text="停用"
+              @change="toggleStatus(row, $event)"
+            />
+            <el-button link type="primary" size="small" @click="openReset(row)">重置密码</el-button>
+          </div>
+        </article>
+        <EmptyState
+          v-if="!loading && rows.length === 0"
+          title="没有匹配的用户"
+          description="调整搜索条件，或新建一个账号。"
+        />
+      </div>
+
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, sizes, prev, pager, next"
@@ -313,7 +425,12 @@ async function submitReset() {
           </el-form-item>
           <el-form-item label="角色" prop="role">
             <el-select v-model="createForm.role">
-              <el-option v-for="item in USER_ROLE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+              <el-option
+                v-for="item in USER_ROLE_OPTIONS"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
             </el-select>
           </el-form-item>
         </div>
@@ -342,7 +459,12 @@ async function submitReset() {
       <p class="dialog-hint">{{ resetTarget?.name }} · {{ resetTarget?.email }}</p>
       <el-form label-position="top">
         <el-form-item label="新密码">
-          <el-input v-model="resetForm.password" type="password" show-password placeholder="至少 6 位" />
+          <el-input
+            v-model="resetForm.password"
+            type="password"
+            show-password
+            placeholder="至少 6 位"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -451,6 +573,78 @@ async function submitReset() {
 
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .filter {
+    width: 100%;
+  }
+
+  .toolbar-spacer,
+  .toolbar-meta {
+    display: none;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__sizes),
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
+  }
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+.mobile-list {
+  display: none;
+  padding: 0 16px;
+}
+
+.user-card {
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.user-card:last-of-type {
+  border-bottom: none;
+}
+
+.user-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.user-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+}
+
+.user-card-meta .cell-sub {
+  margin-top: 0;
+}
+
+.user-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  .mobile-list {
+    display: block;
   }
 }
 </style>

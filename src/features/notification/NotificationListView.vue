@@ -1,6 +1,7 @@
 <script setup>
 // ── 通知中心 ──
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   fetchNotifications,
@@ -9,25 +10,55 @@ import {
 } from '@/shared/api/notification.js'
 import { useNotificationStore } from '@/stores/notification.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
 
+const route = useRoute()
+const router = useRouter()
 const store = useNotificationStore()
 
 const loading = ref(false)
+const loadError = ref('')
+const markingAll = ref(false)
 const rows = ref([])
 const total = ref(0)
 const unreadCount = ref(0)
 const query = reactive({ status: '', page: 1, pageSize: 10 })
 
+function applyRouteQuery() {
+  query.status = route.query.status === 'UNREAD' ? 'UNREAD' : ''
+  query.page = Math.max(1, Number(route.query.page) || 1)
+}
+
+function querySnapshot() {
+  return JSON.stringify({ status: query.status, page: query.page })
+}
+
+function syncUrl() {
+  const next = {}
+  if (query.status) next.status = query.status
+  if (query.page > 1) next.page = String(query.page)
+  router.replace({ query: next }).catch(() => {})
+}
+
 async function loadNotifications() {
   loading.value = true
+  loadError.value = ''
   try {
     const result = await fetchNotifications(query)
     rows.value = result.list
     total.value = result.total
     unreadCount.value = result.unreadCount
+    // 当前页被处理空时回退一页，避免停在空白页
+    if (rows.value.length === 0 && total.value > 0 && query.page > 1) {
+      query.page -= 1
+      syncUrl()
+      await loadNotifications()
+    }
   } catch (error) {
-    ElMessage.error(error.message)
+    rows.value = []
+    total.value = 0
+    loadError.value = error.message || '通知加载失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -37,6 +68,7 @@ function switchStatus(status) {
   if (query.status === status) return
   query.status = status
   query.page = 1
+  syncUrl()
   loadNotifications()
 }
 
@@ -47,13 +79,15 @@ async function markOne(item) {
     item.isRead = true
     unreadCount.value = Math.max(0, unreadCount.value - 1)
     store.load()
+    if (query.status === 'UNREAD') loadNotifications()
   } catch (error) {
     ElMessage.error(error.message)
   }
 }
 
 async function markAll() {
-  if (unreadCount.value === 0) return
+  if (unreadCount.value === 0 || markingAll.value) return
+  markingAll.value = true
   try {
     await markAllNotificationsRead()
     ElMessage.success('已全部标记为已读')
@@ -61,15 +95,28 @@ async function markAll() {
     loadNotifications()
   } catch (error) {
     ElMessage.error(error.message)
+  } finally {
+    markingAll.value = false
   }
 }
 
 function handlePageChange(page) {
   query.page = page
+  syncUrl()
   loadNotifications()
 }
 
+applyRouteQuery()
 onMounted(loadNotifications)
+
+watch(
+  () => route.query,
+  () => {
+    const before = querySnapshot()
+    applyRouteQuery()
+    if (querySnapshot() !== before) loadNotifications()
+  },
+)
 </script>
 
 <template>
@@ -81,13 +128,21 @@ onMounted(loadNotifications)
         <p class="page-sub">课题申请、里程碑批阅与催办提醒都会汇总在这里。</p>
       </div>
       <div class="page-head-actions">
-        <el-button :disabled="unreadCount === 0" @click="markAll">全部已读</el-button>
+        <el-button :disabled="unreadCount === 0" :loading="markingAll" @click="markAll"
+          >全部已读</el-button
+        >
       </div>
     </header>
 
     <div class="toolbar">
-      <div class="seg">
-        <button type="button" class="seg-item" :class="{ active: query.status === '' }" @click="switchStatus('')">
+      <div class="seg" role="group" aria-label="按读取状态筛选">
+        <button
+          type="button"
+          class="seg-item"
+          :class="{ active: query.status === '' }"
+          :aria-pressed="query.status === ''"
+          @click="switchStatus('')"
+        >
           全部
           <span class="seg-count num">{{ total }}</span>
         </button>
@@ -95,6 +150,7 @@ onMounted(loadNotifications)
           type="button"
           class="seg-item"
           :class="{ active: query.status === 'UNREAD' }"
+          :aria-pressed="query.status === 'UNREAD'"
           @click="switchStatus('UNREAD')"
         >
           未读
@@ -114,8 +170,12 @@ onMounted(loadNotifications)
         <span class="panel-note">系统自动生成，无需回复</span>
       </div>
 
-      <div v-loading="loading" class="notice-box">
-        <div v-if="rows.length === 0" class="empty">
+      <div v-if="loadError && !loading" class="state-wrap">
+        <ErrorState title="通知加载失败" :description="loadError" @retry="loadNotifications" />
+      </div>
+
+      <div v-else v-loading="loading" class="notice-box">
+        <div v-if="rows.length === 0">
           <EmptyState title="暂无通知" description="新的申请、批阅与催办提醒会出现在这里。" />
         </div>
         <article
@@ -123,7 +183,12 @@ onMounted(loadNotifications)
           :key="item.id"
           class="notice-row"
           :class="{ unread: !item.isRead }"
+          :role="item.isRead ? undefined : 'button'"
+          :tabindex="item.isRead ? undefined : 0"
+          :aria-label="item.isRead ? undefined : `标记「${item.title}」为已读`"
           @click="markOne(item)"
+          @keydown.enter.prevent="markOne(item)"
+          @keydown.space.prevent="markOne(item)"
         >
           <span class="state-dot" />
           <div class="notice-main">
@@ -137,7 +202,7 @@ onMounted(loadNotifications)
         </article>
       </div>
 
-      <div class="panel-foot">
+      <div v-if="!loadError" class="panel-foot">
         <el-pagination
           background
           layout="total, prev, pager, next"
@@ -298,5 +363,39 @@ onMounted(loadNotifications)
   justify-content: flex-end;
   padding: 16px 20px;
   border-top: 1px solid var(--line-soft);
+}
+
+.state-wrap {
+  padding: 8px 0 20px;
+}
+
+@media (max-width: 640px) {
+  .notice-row {
+    padding: 14px 16px;
+    gap: 10px;
+  }
+
+  .notice-row .notice-action {
+    display: none;
+  }
+
+  .notice-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .panel-foot {
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .panel-foot :deep(.el-pagination__total) {
+    display: none;
+  }
+
+  .toolbar-meta {
+    display: none;
+  }
 }
 </style>
