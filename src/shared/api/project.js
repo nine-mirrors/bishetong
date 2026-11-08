@@ -1,5 +1,5 @@
 // ── 项目、里程碑、文档接口 ──
-import { downloadFile, request } from './request.js'
+import { downloadFile, request, uploadFile } from './request.js'
 
 export function fetchProjects(params) {
   return request('/projects', { params })
@@ -7,6 +7,11 @@ export function fetchProjects(params) {
 
 export function fetchProjectDetail(id) {
   return request(`/projects/${id}`)
+}
+
+// 项目动态（操作留痕）
+export function fetchProjectActivity(id) {
+  return request(`/projects/${id}/activity`)
 }
 
 export function advanceProjectPhase(id, phase) {
@@ -25,11 +30,14 @@ export function reviewMilestone(id, payload) {
   return request(`/milestones/${id}/review`, { method: 'PUT', body: payload })
 }
 
-export function uploadProjectDocument(id, { file, milestoneId = '' }) {
+export function uploadProjectDocument(id, { file, milestoneId = '', onProgress }) {
   const formData = new FormData()
   formData.append('file', file)
   if (milestoneId) formData.append('milestoneId', milestoneId)
-  return request(`/projects/${id}/documents`, { method: 'POST', body: formData, timeout: 60000 })
+  return uploadFile(`/projects/${id}/documents`, formData, {
+    timeout: 60000,
+    onProgress,
+  })
 }
 
 export function parseProjectDocument(projectId, documentId) {

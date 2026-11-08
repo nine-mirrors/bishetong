@@ -96,6 +96,50 @@ export async function request(url, options = {}) {
 }
 
 /**
+ * 上传文件（支持真实进度回调）
+ * fetch 无法获取上传进度，这里单独使用 XHR，错误处理与 request 保持一致。
+ * @param {string} url
+ * @param {FormData} formData
+ * @param {{ timeout?: number, onProgress?: (percent: number) => void }} [options]
+ */
+export function uploadFile(url, formData, { timeout = 60000, onProgress } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${BASE_URL}${url}`)
+    xhr.timeout = timeout
+
+    const token = getToken()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Accept', 'application/json')
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || !onProgress) return
+      onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+    }
+
+    xhr.onload = () => {
+      let data = null
+      try {
+        data = JSON.parse(xhr.responseText)
+      } catch {
+        data = null
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data)
+        return
+      }
+      if (xhr.status === 401) handleUnauthorized()
+      reject(new HttpError(xhr.status, data?.message || `上传失败（${xhr.status}）`))
+    }
+
+    xhr.onerror = () => reject(new HttpError(0, '网络异常，请确认后端服务已启动'))
+    xhr.ontimeout = () => reject(new HttpError(0, '上传超时，请稍后重试'))
+
+    xhr.send(formData)
+  })
+}
+
+/**
  * 以附件形式下载受保护的文件（携带 JWT，经 Blob 落地）
  * @param {string} url — 以 / 开头的接口路径
  * @param {string} filename
