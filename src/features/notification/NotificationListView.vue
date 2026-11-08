@@ -128,9 +128,7 @@ watch(
         <p class="page-sub">课题申请、里程碑批阅与催办提醒都会汇总在这里。</p>
       </div>
       <div class="page-head-actions">
-        <el-button :disabled="unreadCount === 0" :loading="markingAll" @click="markAll"
-          >全部已读</el-button
-        >
+        <el-button :disabled="unreadCount === 0" :loading="markingAll" @click="markAll">全部已读</el-button>
       </div>
     </header>
 

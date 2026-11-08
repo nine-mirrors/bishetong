@@ -249,9 +249,7 @@ async function submitRegister() {
       </el-form>
       <template #footer>
         <el-button @click="registerVisible = false">取消</el-button>
-        <el-button type="primary" :loading="registering" @click="submitRegister"
-          >注册并登录</el-button
-        >
+        <el-button type="primary" :loading="registering" @click="submitRegister">注册并登录</el-button>
       </template>
     </el-dialog>
   </div>

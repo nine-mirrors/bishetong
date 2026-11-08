@@ -238,9 +238,7 @@ function openUser(user) {
               @mouseenter="activeIndex = projectOffset + index"
             >
               <span class="result-main">{{ project.title }}</span>
-              <span class="result-meta"
-                >{{ project.student.name }} · {{ PROJECT_PHASE[project.currentPhase].label }}</span
-              >
+              <span class="result-meta">{{ project.student.name }} · {{ PROJECT_PHASE[project.currentPhase].label }}</span>
             </button>
           </section>
 
@@ -259,9 +257,7 @@ function openUser(user) {
               @mouseenter="activeIndex = userOffset + index"
             >
               <span class="result-main">{{ user.name }}</span>
-              <span class="result-meta"
-                >{{ user.email }} · {{ ROLE[user.role]?.label || user.role }}</span
-              >
+              <span class="result-meta">{{ user.email }} · {{ ROLE[user.role]?.label || user.role }}</span>
             </button>
           </section>
         </template>

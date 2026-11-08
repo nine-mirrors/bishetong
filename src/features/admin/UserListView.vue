@@ -359,9 +359,7 @@ async function submitReset() {
 
           <el-table-column label="操作" width="130" align="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openReset(row)"
-                >重置密码</el-button
-              >
+              <el-button link type="primary" size="small" @click="openReset(row)">重置密码</el-button>
             </template>
           </el-table-column>
         </el-table>

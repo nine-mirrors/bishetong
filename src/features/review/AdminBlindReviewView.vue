@@ -123,8 +123,7 @@ function handlePageChange(page) {
         <span class="stat-label">待评阅</span><strong class="num">{{ stats.pending }}</strong>
       </div>
       <div class="stat-cell">
-        <span class="stat-label">平均分</span
-        ><strong class="num">{{ stats.average ?? '—' }}</strong>
+        <span class="stat-label">平均分</span><strong class="num">{{ stats.average ?? '—' }}</strong>
       </div>
     </div>
 
@@ -150,9 +149,7 @@ function handlePageChange(page) {
             />
           </template>
           <el-table-column label="匿名编号" width="160">
-            <template #default="{ row }"
-              ><span class="code num">{{ row.anonymousCode }}</span></template
-            >
+            <template #default="{ row }"><span class="code num">{{ row.anonymousCode }}</span></template>
           </el-table-column>
           <el-table-column label="项目" min-width="260">
             <template #default="{ row }">{{ row.project.title }}</template>
@@ -168,14 +165,10 @@ function handlePageChange(page) {
             </template>
           </el-table-column>
           <el-table-column label="评分" width="90">
-            <template #default="{ row }"
-              ><span class="num">{{ row.score ?? '—' }}</span></template
-            >
+            <template #default="{ row }"><span class="num">{{ row.score ?? '—' }}</span></template>
           </el-table-column>
           <el-table-column label="分配时间" width="160">
-            <template #default="{ row }"
-              ><span class="num date">{{ formatDateTime(row.assignedAt) }}</span></template
-            >
+            <template #default="{ row }"><span class="num date">{{ formatDateTime(row.assignedAt) }}</span></template>
           </el-table-column>
           <el-table-column label="操作" width="90" align="right">
             <template #default="{ row }">

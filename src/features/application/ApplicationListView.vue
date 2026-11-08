@@ -256,12 +256,8 @@ async function submitReview() {
           <el-table-column v-if="auth.canManage" label="操作" width="140" align="right">
             <template #default="{ row }">
               <template v-if="row.status === 'PENDING'">
-                <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')"
-                  >通过</el-button
-                >
-                <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')"
-                  >退回</el-button
-                >
+                <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')">通过</el-button>
+                <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')">退回</el-button>
               </template>
               <span v-else class="cell-sub">已处理</span>
             </template>
@@ -290,12 +286,8 @@ async function submitReview() {
           <p class="statement app-statement">{{ row.statement }}</p>
           <p v-if="row.reviewComment" class="app-comment">审核意见：{{ row.reviewComment }}</p>
           <div v-if="auth.canManage && row.status === 'PENDING'" class="app-actions">
-            <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')"
-              >通过</el-button
-            >
-            <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')"
-              >退回</el-button
-            >
+            <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')">通过</el-button>
+            <el-button type="danger" size="small" text @click="openReview(row, 'REJECTED')">退回</el-button>
           </div>
         </article>
         <EmptyState

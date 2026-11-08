@@ -161,19 +161,13 @@ async function handleRevoke(row) {
           </el-table-column>
           <el-table-column label="导师" width="110" prop="advisor.name" />
           <el-table-column label="总评" width="80">
-            <template #default="{ row }"
-              ><span class="num score">{{ row.finalScore ?? '—' }}</span></template
-            >
+            <template #default="{ row }"><span class="num score">{{ row.finalScore ?? '—' }}</span></template>
           </el-table-column>
           <el-table-column label="查重" width="80">
-            <template #default="{ row }"
-              ><span class="num">{{ row.plagiarismRate ?? '—' }}%</span></template
-            >
+            <template #default="{ row }"><span class="num">{{ row.plagiarismRate ?? '—' }}%</span></template>
           </el-table-column>
           <el-table-column label="合规" width="80">
-            <template #default="{ row }"
-              ><span class="num">{{ row.complianceScore }}</span></template
-            >
+            <template #default="{ row }"><span class="num">{{ row.complianceScore }}</span></template>
           </el-table-column>
           <el-table-column label="资格" width="120">
             <template #default="{ row }">
@@ -238,15 +232,9 @@ async function handleRevoke(row) {
             {{ row.advisor.name }}
           </p>
           <div class="candidate-metrics">
-            <span
-              >总评 <strong class="num">{{ row.finalScore ?? '—' }}</strong></span
-            >
-            <span
-              >查重 <strong class="num">{{ row.plagiarismRate ?? '—' }}%</strong></span
-            >
-            <span
-              >合规 <strong class="num">{{ row.complianceScore }}</strong></span
-            >
+            <span>总评 <strong class="num">{{ row.finalScore ?? '—' }}</strong></span>
+            <span>查重 <strong class="num">{{ row.plagiarismRate ?? '—' }}%</strong></span>
+            <span>合规 <strong class="num">{{ row.complianceScore }}</strong></span>
           </div>
           <p v-if="!row.eligible && row.reasons.length" class="candidate-reasons">
             {{ row.reasons.join('；') }}

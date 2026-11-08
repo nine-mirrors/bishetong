@@ -1,0 +1,6 @@
+# Prettier 在 .vue 上会强制换行 `>`，与 ESLint 的
+# vue/html-closing-bracket-newline（singleline: never）冲突，导致 lint 必红。
+# Vue 文件统一由 ESLint 负责格式，Prettier 只处理 JS。
+*.vue
+dist
+node_modules
