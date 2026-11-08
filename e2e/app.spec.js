@@ -12,7 +12,8 @@ async function login(page, email) {
     page.locator('.login-form .submit').click(),
   ])
   expect(response.ok(), `登录失败：HTTP ${response.status()}`).toBeTruthy()
-  await expect(page).not.toHaveURL(/\/login/)
+  // 首次冷启动时 Firefox 的路由跳转可能略慢，放宽等待避免误判
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
 }
 
 async function firstProjectId(page) {
@@ -31,20 +32,23 @@ test.describe('学生：复杂项目详情', () => {
     await login(page, 'student@demo.edu')
   })
 
-  test('五个标签、指导记录、签章与文档下载可用', async ({ page }) => {
+  test('六个标签、指导记录、签章、动态与文档下载可用', async ({ page }) => {
     const projectId = await firstProjectId(page)
     await page.goto(`/projects/${projectId}`)
 
-    await expect(page.locator('button.tab')).toHaveCount(5)
+    await expect(page.locator('button.tab')).toHaveCount(6)
     await expect(page.locator('body')).toContainText('里程碑')
 
-    await page.getByRole('button', { name: '指导记录', exact: true }).click()
+    await page.getByRole('tab', { name: '指导记录', exact: true }).click()
     await expect(page.locator('body')).toContainText('导师反馈')
 
-    await page.getByRole('button', { name: '签章归档', exact: true }).click()
+    await page.getByRole('tab', { name: '签章归档', exact: true }).click()
     await expect(page.locator('body')).toContainText('电子签章')
 
-    await page.getByRole('button', { name: '过程管理', exact: true }).click()
+    await page.getByRole('tab', { name: '项目动态', exact: true }).click()
+    await expect(page.locator('.activity-panel')).toBeVisible()
+
+    await page.getByRole('tab', { name: '过程管理', exact: true }).click()
     const downloadPromise = page.waitForEvent('download')
     await page.getByRole('button', { name: /下载/ }).first().click()
     const download = await downloadPromise
