@@ -1,9 +1,10 @@
 <script setup>
 // ── 项目详情 · 里程碑列表 ──
+import { computed } from 'vue'
 import { MILESTONE_STATUS, PROJECT_PHASE } from '@/shared/types/dict.js'
 import { formatDate, formatDateTime } from '@/shared/utils/format.js'
 
-defineProps({
+const props = defineProps({
   milestones: { type: Array, required: true },
   isStudent: { type: Boolean, default: false },
   canManage: { type: Boolean, default: false },
@@ -27,6 +28,19 @@ function canSubmit(milestone, isStudent) {
 function canReview(milestone, canManage) {
   return canManage && milestone.status === 'SUBMITTED'
 }
+
+function isOverdue(milestone) {
+  if (!milestone.dueDate) return false
+  if (!['PENDING', 'REJECTED'].includes(milestone.status)) return false
+  return new Date(milestone.dueDate).getTime() < Date.now()
+}
+
+const summary = computed(() => {
+  const total = props.milestones.length
+  const done = props.milestones.filter((item) => item.status === 'APPROVED').length
+  const overdue = props.milestones.filter(isOverdue).length
+  return { total, done, overdue, percent: total ? Math.round((done / total) * 100) : 0 }
+})
 </script>
 
 <template>
@@ -37,6 +51,14 @@ function canReview(milestone, canManage) {
         <span class="panel-count num">{{ milestones.length }} ITEMS</span>
       </div>
       <span class="panel-note">提交后由导师批阅</span>
+    </div>
+
+    <div class="milestone-summary">
+      <span class="summary-track" :aria-label="`里程碑完成率 ${summary.percent}%`">
+        <span class="summary-fill" :style="{ width: `${summary.percent}%` }" />
+      </span>
+      <span class="summary-text num">{{ summary.done }}/{{ summary.total }} 已完成</span>
+      <span v-if="summary.overdue" class="summary-warn num">{{ summary.overdue }} 项逾期</span>
     </div>
 
     <ul class="milestone-list">
@@ -60,6 +82,7 @@ function canReview(milestone, canManage) {
 
           <div class="milestone-meta">
             <span class="num">截止 {{ formatDate(milestone.dueDate) }}</span>
+            <span v-if="isOverdue(milestone)" class="overdue">已逾期</span>
             <span v-if="milestone.submittedAt" class="num">
               提交 {{ formatDateTime(milestone.submittedAt) }}
             </span>
@@ -85,7 +108,12 @@ function canReview(milestone, canManage) {
               <el-button type="primary" size="small" @click="emit('review', milestone, 'APPROVED')">
                 通过
               </el-button>
-              <el-button type="danger" size="small" text @click="emit('review', milestone, 'REJECTED')">
+              <el-button
+                type="danger"
+                size="small"
+                text
+                @click="emit('review', milestone, 'REJECTED')"
+              >
                 退回
               </el-button>
             </template>
@@ -112,6 +140,52 @@ function canReview(milestone, canManage) {
 .panel-note {
   font-size: 10.5px;
   color: var(--text-faint);
+}
+
+.milestone-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px 12px;
+}
+
+.summary-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.summary-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--jade-600);
+  transition: width 0.3s ease;
+}
+
+.summary-text {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.summary-warn {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(176, 88, 58, 0.1);
+  font-size: 10px;
+  color: var(--clay-600);
+}
+
+.overdue {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(176, 88, 58, 0.1);
+  font-size: 10px;
+  color: var(--clay-600);
 }
 
 .milestone-list {

@@ -151,6 +151,43 @@ router.get(
   }),
 )
 
+// 项目动态：聚合项目本体、里程碑、文档、指导、成绩与归档的审计留痕
+router.get(
+  '/:id/activity',
+  asyncHandler(async (req, res) => {
+    const project = await loadProjectOrThrow(req.params.id)
+    assertProjectAccess(req.user, project)
+
+    const [milestones, documents, guidance, taskBook, grade, archive] = await Promise.all([
+      prisma.milestone.findMany({ where: { projectId: project.id }, select: { id: true } }),
+      prisma.document.findMany({ where: { projectId: project.id }, select: { id: true } }),
+      prisma.guidanceRecord.findMany({ where: { projectId: project.id }, select: { id: true } }),
+      prisma.taskBook.findUnique({ where: { projectId: project.id }, select: { id: true } }),
+      prisma.grade.findUnique({ where: { projectId: project.id }, select: { id: true } }),
+      prisma.archive.findUnique({ where: { projectId: project.id }, select: { id: true } }),
+    ])
+
+    const targetIds = [
+      project.id,
+      ...milestones.map((item) => item.id),
+      ...documents.map((item) => item.id),
+      ...guidance.map((item) => item.id),
+      ...(taskBook ? [taskBook.id] : []),
+      ...(grade ? [grade.id] : []),
+      ...(archive ? [archive.id] : []),
+    ]
+
+    const list = await prisma.activityLog.findMany({
+      where: { targetId: { in: targetIds } },
+      orderBy: { createdAt: 'desc' },
+      take: 80,
+      include: { user: { select: { id: true, name: true, role: true } } },
+    })
+
+    res.json({ list })
+  }),
+)
+
 // 导师 / 教务推进项目阶段（只能逐级推进，不能跳跃）
 router.patch(
   '/:id/phase',

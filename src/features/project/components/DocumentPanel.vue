@@ -3,13 +3,19 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { formatDateTime } from '@/shared/utils/format.js'
-import { fetchDocumentContent, downloadProjectDocument, parseProjectDocument } from '@/shared/api/project.js'
+import {
+  fetchDocumentContent,
+  downloadProjectDocument,
+  parseProjectDocument,
+} from '@/shared/api/project.js'
+import EmptyState from '@/shared/components/EmptyState.vue'
 
 const props = defineProps({
   projectId: { type: String, required: true },
   documents: { type: Array, required: true },
   milestones: { type: Array, required: true },
   uploading: { type: Boolean, default: false },
+  uploadPercent: { type: Number, default: 0 },
 })
 
 const emit = defineEmits(['upload', 'refresh'])
@@ -22,6 +28,8 @@ const contentLoading = ref(false)
 const content = ref(null)
 
 const SUPPORTED = new Set(['PDF', 'DOCX', 'MD', 'TXT'])
+const ALLOWED_EXT = new Set(['pdf', 'doc', 'docx', 'md', 'txt', 'zip', 'xlsx', 'pptx'])
+const MAX_SIZE = 10 * 1024 * 1024
 
 function chooseFile() {
   fileInput.value?.click()
@@ -30,6 +38,17 @@ function chooseFile() {
 function handleFileChange(event) {
   const file = event.target.files?.[0]
   if (!file) return
+  const ext = (file.name.split('.').pop() || '').toLowerCase()
+  if (!ALLOWED_EXT.has(ext)) {
+    ElMessage.error('不支持该文件格式，请上传 pdf / docx / md / txt / zip / xlsx / pptx')
+    if (fileInput.value) fileInput.value.value = ''
+    return
+  }
+  if (file.size > MAX_SIZE) {
+    ElMessage.error(`文件大小 ${(file.size / 1024 / 1024).toFixed(1)}MB，超过 10MB 上限`)
+    if (fileInput.value) fileInput.value.value = ''
+    return
+  }
   emit('upload', { file, milestoneId: milestoneId.value })
   if (fileInput.value) fileInput.value.value = ''
 }
@@ -58,7 +77,9 @@ async function handleParse(document) {
       ElMessage.success(`解析完成，共 ${result.wordCount || 0} 字`)
       emit('refresh')
     } else {
-      ElMessage.warning(result.parseStatus === 'UNSUPPORTED' ? '该格式暂不支持解析' : '解析失败，请检查文件')
+      ElMessage.warning(
+        result.parseStatus === 'UNSUPPORTED' ? '该格式暂不支持解析' : '解析失败，请检查文件',
+      )
     }
   } catch (error) {
     ElMessage.error(error.message)
@@ -103,7 +124,14 @@ async function handleDownload(document) {
         <span class="panel-count num">{{ documents.length }} FILES</span>
       </div>
       <div class="doc-actions">
-        <el-select v-model="milestoneId" placeholder="关联里程碑" clearable class="doc-select">
+        <el-select
+          v-model="milestoneId"
+          placeholder="关联里程碑"
+          clearable
+          class="doc-select"
+          aria-label="关联里程碑"
+          :disabled="uploading"
+        >
           <el-option
             v-for="milestone in milestones"
             :key="milestone.id"
@@ -122,9 +150,30 @@ async function handleDownload(document) {
       </div>
     </div>
 
-    <p class="doc-tip">支持 pdf / docx / md / txt / zip / xlsx / pptx，单文件 ≤ 10MB，同名自动累加版本。</p>
+    <p class="doc-tip">
+      支持 pdf / docx / md / txt / zip / xlsx / pptx，单文件 ≤ 10MB，同名自动累加版本。
+    </p>
 
-    <div v-if="documents.length === 0" class="doc-empty">暂无文档</div>
+    <div
+      v-if="uploading"
+      class="upload-progress"
+      role="progressbar"
+      :aria-valuenow="uploadPercent"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-label="文档上传进度"
+    >
+      <span class="progress-bar">
+        <span class="progress-fill" :style="{ width: `${uploadPercent}%` }" />
+      </span>
+      <span class="progress-text num">{{ uploadPercent }}%</span>
+    </div>
+
+    <EmptyState
+      v-if="documents.length === 0"
+      title="暂无文档"
+      description="上传任务书、开题报告、中期检查等材料，系统会自动记录版本。"
+    />
     <ul v-else class="doc-list">
       <li v-for="document in documents" :key="document.id" class="doc-item">
         <span class="doc-ext">{{ fileExt(document.fileName) }}</span>
@@ -226,6 +275,38 @@ async function handleDownload(document) {
   margin: 12px 20px 0;
   font-size: 10.5px;
   color: var(--text-faint);
+}
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 20px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  background: var(--surface-soft);
+}
+
+.progress-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--jade-600);
+  transition: width 0.2s ease;
+}
+
+.progress-text {
+  font-size: 10.5px;
+  color: var(--text-secondary);
 }
 
 .doc-empty {
@@ -373,5 +454,40 @@ async function handleDownload(document) {
 .doc-download:disabled {
   color: var(--text-faint);
   cursor: wait;
+}
+
+@media (max-width: 640px) {
+  .doc-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .doc-select {
+    width: 100%;
+  }
+
+  .doc-tip,
+  .upload-progress {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+
+  .doc-item {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .doc-info {
+    flex: 1 1 160px;
+  }
+
+  .doc-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .doc-list {
+    padding: 4px 16px 12px;
+  }
 }
 </style>

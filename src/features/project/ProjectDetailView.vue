@@ -1,6 +1,6 @@
 <script setup>
 // ── 项目详情：阶段推进 / 里程碑 / 文档 / 风险 ──
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth.js'
@@ -14,9 +14,12 @@ import {
 import { PHASE_NEXT, PHASE_STEPS, PROJECT_PHASE, PROJECT_STATUS } from '@/shared/types/dict.js'
 import { formatDate } from '@/shared/utils/format.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import ErrorState from '@/shared/components/ErrorState.vue'
 import MilestoneList from './components/MilestoneList.vue'
 import DocumentPanel from './components/DocumentPanel.vue'
 import ProjectRiskPanel from './components/ProjectRiskPanel.vue'
+import ProjectNextAction from './components/ProjectNextAction.vue'
+import ProjectActivityPanel from './components/ProjectActivityPanel.vue'
 import TaskBookPanel from './components/TaskBookPanel.vue'
 import GuidancePanel from './components/GuidancePanel.vue'
 import GradePanel from './components/GradePanel.vue'
@@ -27,15 +30,23 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
+const loadError = ref('')
+const notFound = ref(false)
 const project = ref(null)
 
 async function loadProject() {
   loading.value = true
+  loadError.value = ''
+  notFound.value = false
   try {
     project.value = await fetchProjectDetail(route.params.id)
   } catch (error) {
-    ElMessage.error(error.message)
     project.value = null
+    if (error.status === 404 || error.status === 403) {
+      notFound.value = true
+    } else {
+      loadError.value = error.message || '项目加载失败，请重试。'
+    }
   } finally {
     loading.value = false
   }
@@ -49,14 +60,32 @@ const phaseIndex = computed(() =>
 const nextPhase = computed(() => (project.value ? PHASE_NEXT[project.value.currentPhase] : null))
 const risk = computed(() => project.value?.risk || null)
 
-const activeTab = ref('process')
 const tabs = [
   { key: 'process', label: '过程管理' },
   { key: 'taskbook', label: '任务书' },
   { key: 'guidance', label: '指导记录' },
   { key: 'grade', label: '评阅与成绩' },
   { key: 'archive', label: '签章归档' },
+  { key: 'activity', label: '项目动态' },
 ]
+
+const tabKeys = tabs.map((tab) => tab.key)
+const activeTab = ref(tabKeys.includes(route.query.tab) ? route.query.tab : 'process')
+
+// 页签与 URL 联动：刷新、分享、浏览器前进后退都能停在同一个页签
+watch(activeTab, (tab) => {
+  const next = { ...route.query }
+  if (tab === 'process') delete next.tab
+  else next.tab = tab
+  router.replace({ query: next }).catch(() => {})
+})
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tabKeys.includes(tab) && tab !== activeTab.value) activeTab.value = tab
+  },
+)
 
 async function handleSubmitMilestone(milestone) {
   try {
@@ -134,23 +163,41 @@ async function handleAdvancePhase() {
 
 // ── 文档上传 ──
 const uploading = ref(false)
+const uploadPercent = ref(0)
+let resetTimer = null
 
 async function handleUpload({ file, milestoneId }) {
   uploading.value = true
+  uploadPercent.value = 0
   try {
-    await uploadProjectDocument(project.value.id, { file, milestoneId })
+    await uploadProjectDocument(project.value.id, {
+      file,
+      milestoneId,
+      onProgress: (percent) => {
+        uploadPercent.value = percent
+      },
+    })
+    uploadPercent.value = 100
     ElMessage.success('上传成功')
     loadProject()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     uploading.value = false
+    if (resetTimer) clearTimeout(resetTimer)
+    resetTimer = setTimeout(() => {
+      uploadPercent.value = 0
+    }, 900)
   }
 }
 
 function goBack() {
   router.push({ name: 'Projects' })
 }
+
+onUnmounted(() => {
+  if (resetTimer) clearTimeout(resetTimer)
+})
 </script>
 
 <template>
@@ -193,7 +240,9 @@ function goBack() {
           </div>
           <div class="meta">
             <span class="meta-label">立项</span>
-            <span class="meta-value num">{{ formatDate(project.startDate || project.createdAt) }}</span>
+            <span class="meta-value num">{{
+              formatDate(project.startDate || project.createdAt)
+            }}</span>
           </div>
           <div class="meta">
             <span class="meta-label">阶段</span>
@@ -210,13 +259,17 @@ function goBack() {
         </el-steps>
       </section>
 
-      <nav class="tabs">
+      <ProjectNextAction :project="project" @go="activeTab = $event" />
+
+      <nav class="tabs" role="tablist" aria-label="项目详情页签">
         <button
           v-for="tab in tabs"
           :key="tab.key"
           type="button"
+          role="tab"
           class="tab"
           :class="{ active: activeTab === tab.key }"
+          :aria-selected="activeTab === tab.key"
           @click="activeTab = tab.key"
         >
           {{ tab.label }}
@@ -238,6 +291,7 @@ function goBack() {
             :documents="project.documents"
             :milestones="project.milestones"
             :uploading="uploading"
+            :upload-percent="uploadPercent"
             @upload="handleUpload"
             @refresh="loadProject"
           />
@@ -251,11 +305,26 @@ function goBack() {
               <h2 class="section-title">项目档案</h2>
             </div>
             <dl class="facts">
-              <div><dt>课题编号</dt><dd class="num">{{ project.id.slice(-8).toUpperCase() }}</dd></div>
-              <div><dt>所属专题</dt><dd>{{ project.topic?.title || '—' }}</dd></div>
-              <div><dt>指导导师</dt><dd>{{ project.advisor.name }} · {{ project.advisor.department || '—' }}</dd></div>
-              <div><dt>学生院系</dt><dd>{{ project.student.department || '—' }}</dd></div>
-              <div><dt>项目创建</dt><dd class="num">{{ formatDate(project.createdAt) }}</dd></div>
+              <div>
+                <dt>课题编号</dt>
+                <dd class="num">{{ project.id.slice(-8).toUpperCase() }}</dd>
+              </div>
+              <div>
+                <dt>所属专题</dt>
+                <dd>{{ project.topic?.title || '—' }}</dd>
+              </div>
+              <div>
+                <dt>指导导师</dt>
+                <dd>{{ project.advisor.name }} · {{ project.advisor.department || '—' }}</dd>
+              </div>
+              <div>
+                <dt>学生院系</dt>
+                <dd>{{ project.student.department || '—' }}</dd>
+              </div>
+              <div>
+                <dt>项目创建</dt>
+                <dd class="num">{{ formatDate(project.createdAt) }}</dd>
+              </div>
             </dl>
           </section>
         </aside>
@@ -289,13 +358,17 @@ function goBack() {
         :is-admin="auth.isAdmin"
       />
 
+      <ProjectActivityPanel v-else-if="activeTab === 'activity'" :project-id="project.id" />
+
       <el-dialog
         v-model="reviewVisible"
         :title="reviewForm.status === 'APPROVED' ? '通过里程碑' : '退回里程碑'"
         width="480px"
       >
         <div class="dialog-target">
-          <span class="dialog-label">{{ reviewForm.status === 'APPROVED' ? 'APPROVE' : 'REJECT' }}</span>
+          <span class="dialog-label">{{
+            reviewForm.status === 'APPROVED' ? 'APPROVE' : 'REJECT'
+          }}</span>
           <p class="dialog-title">{{ reviewTarget?.name }}</p>
         </div>
         <el-input
@@ -304,7 +377,11 @@ function goBack() {
           :rows="4"
           maxlength="200"
           show-word-limit
-          :placeholder="reviewForm.status === 'APPROVED' ? '可选，例如：材料完整，同意通过' : '必填，说明需要修改的内容'"
+          :placeholder="
+            reviewForm.status === 'APPROVED'
+              ? '可选，例如：材料完整，同意通过'
+              : '必填，说明需要修改的内容'
+          "
         />
         <template #footer>
           <el-button @click="reviewVisible = false">取消</el-button>
@@ -318,6 +395,10 @@ function goBack() {
         </template>
       </el-dialog>
     </template>
+
+    <div v-else-if="!loading && loadError" class="missing">
+      <ErrorState title="项目加载失败" :description="loadError" @retry="loadProject" />
+    </div>
 
     <div v-else-if="!loading" class="missing">
       <EmptyState
@@ -551,6 +632,26 @@ function goBack() {
 
   .meta-row {
     gap: 20px;
+  }
+
+  .tabs {
+    flex-wrap: wrap;
+  }
+
+  .tab {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .steps :deep(.el-step__title) {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .steps :deep(.el-step__icon) {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
   }
 }
 </style>
