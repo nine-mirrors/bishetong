@@ -278,7 +278,7 @@ onUnmounted(() => {
             />
           </template>
           <el-table-column v-if="auth.canManage" type="selection" width="46" />
-          <el-table-column label="项目" min-width="270">
+          <el-table-column label="项目" min-width="260">
             <template #default="{ row }">
               <div class="project-title">{{ row.title }}</div>
               <div class="cell-sub">
@@ -287,14 +287,14 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column v-if="auth.canManage" label="学生" width="140">
+          <el-table-column v-if="auth.canManage" label="学生" width="120">
             <template #default="{ row }">
               <div class="cell-main">{{ row.student.name }}</div>
               <div class="cell-sub num">{{ row.student.studentNo || '—' }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="阶段" width="110">
+          <el-table-column label="阶段" width="100">
             <template #default="{ row }">
               <el-tag :type="PROJECT_PHASE[row.currentPhase].elType" effect="light">
                 {{ PROJECT_PHASE[row.currentPhase].label }}
@@ -302,13 +302,13 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="里程碑" width="100">
+          <el-table-column label="里程碑" width="90">
             <template #default="{ row }">
               <span class="num milestone">{{ progressText(row) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="风险" width="170">
+          <el-table-column label="风险" width="150">
             <template #default="{ row }">
               <div class="risk">
                 <span class="risk-track">
@@ -325,7 +325,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="90">
             <template #default="{ row }">
               <el-tag :type="PROJECT_STATUS[row.status].elType" effect="plain">
                 {{ PROJECT_STATUS[row.status].label }}
@@ -333,7 +333,7 @@ onUnmounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="" width="56" align="right">
+          <el-table-column label="" width="48" align="right">
             <template #default>
               <span class="arrow">→</span>
             </template>

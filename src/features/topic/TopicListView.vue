@@ -294,21 +294,21 @@ function seatPercent(row) {
                 description="调整搜索条件，或由导师发布新的课题。"
               />
             </template>
-            <el-table-column label="课题" min-width="300">
+            <el-table-column label="课题" min-width="280">
               <template #default="{ row }">
                 <div class="topic-title">{{ row.title }}</div>
                 <div class="topic-desc">{{ row.description }}</div>
               </template>
             </el-table-column>
 
-            <el-table-column label="导师" width="150">
+            <el-table-column label="导师" width="140">
               <template #default="{ row }">
                 <div class="cell-main">{{ row.advisor.name }}</div>
                 <div class="cell-sub">{{ row.advisor.department || '未填写院系' }}</div>
               </template>
             </el-table-column>
 
-            <el-table-column label="名额" width="130">
+            <el-table-column label="名额" width="120">
               <template #default="{ row }">
                 <div class="seat">
                   <span class="seat-num num" :class="{ full: row.approvedCount >= row.capacity }">
@@ -321,7 +321,7 @@ function seatPercent(row) {
               </template>
             </el-table-column>
 
-            <el-table-column label="状态" width="110">
+            <el-table-column label="状态" width="100">
               <template #default="{ row }">
                 <el-tag :type="TOPIC_STATUS[row.status].elType" effect="light">
                   {{ TOPIC_STATUS[row.status].label }}
@@ -329,13 +329,13 @@ function seatPercent(row) {
               </template>
             </el-table-column>
 
-            <el-table-column label="发布日期" width="130">
+            <el-table-column label="发布日期" width="120">
               <template #default="{ row }">
                 <span class="date num">{{ formatDate(row.createdAt) }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="140" align="right">
+            <el-table-column label="操作" width="130" align="right">
               <template #default="{ row }">
                 <template v-if="auth.isStudent">
                   <el-tag

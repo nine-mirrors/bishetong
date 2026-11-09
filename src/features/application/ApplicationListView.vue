@@ -206,7 +206,7 @@ async function submitReview() {
               "
             />
           </template>
-          <el-table-column label="学生" width="170">
+          <el-table-column label="学生" width="140">
             <template #default="{ row }">
               <div class="student">
                 <span class="student-avatar">{{ initial(row.student.name) }}</span>
@@ -218,20 +218,20 @@ async function submitReview() {
             </template>
           </el-table-column>
 
-          <el-table-column label="课题" min-width="190">
+          <el-table-column label="课题" min-width="165">
             <template #default="{ row }">
               <div class="cell-main">{{ row.topic.title }}</div>
               <div class="cell-sub">导师 {{ row.topic.advisor.name }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="申请理由" min-width="200" show-overflow-tooltip>
+          <el-table-column label="申请理由" min-width="165" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="statement">{{ row.statement }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="88">
             <template #default="{ row }">
               <el-tag :type="APPLICATION_STATUS[row.status].elType" effect="light">
                 {{ APPLICATION_STATUS[row.status].label }}
@@ -239,7 +239,7 @@ async function submitReview() {
             </template>
           </el-table-column>
 
-          <el-table-column label="审核意见" min-width="130" show-overflow-tooltip>
+          <el-table-column label="审核意见" min-width="100" show-overflow-tooltip>
             <template #default="{ row }">
               <span :class="row.reviewComment ? 'review-text' : 'cell-sub'">
                 {{ row.reviewComment || '—' }}
@@ -247,13 +247,13 @@ async function submitReview() {
             </template>
           </el-table-column>
 
-          <el-table-column label="提交时间" width="150">
+          <el-table-column label="提交时间" width="130">
             <template #default="{ row }">
               <span class="date num">{{ formatDateTime(row.createdAt) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column v-if="auth.canManage" label="操作" width="140" align="right">
+          <el-table-column v-if="auth.canManage" label="操作" width="130" align="right">
             <template #default="{ row }">
               <template v-if="row.status === 'PENDING'">
                 <el-button type="primary" size="small" @click="openReview(row, 'APPROVED')">通过</el-button>

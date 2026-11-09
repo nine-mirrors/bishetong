@@ -148,29 +148,29 @@ function handlePageChange(page) {
               description="发布成绩后，使用右上角“随机抽取”创建任务。"
             />
           </template>
-          <el-table-column label="匿名编号" width="160">
+          <el-table-column label="匿名编号" width="140">
             <template #default="{ row }"><span class="code num">{{ row.anonymousCode }}</span></template>
           </el-table-column>
-          <el-table-column label="项目" min-width="260">
+          <el-table-column label="项目" min-width="220">
             <template #default="{ row }">{{ row.project.title }}</template>
           </el-table-column>
-          <el-table-column label="评阅教师" width="140">
+          <el-table-column label="评阅教师" width="120">
             <template #default="{ row }">{{ row.reviewer.name }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="110">
+          <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <el-tag :type="statusMap[row.status].type" effect="light">{{
                 statusMap[row.status].label
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="评分" width="90">
+          <el-table-column label="评分" width="80">
             <template #default="{ row }"><span class="num">{{ row.score ?? '—' }}</span></template>
           </el-table-column>
-          <el-table-column label="分配时间" width="160">
+          <el-table-column label="分配时间" width="140">
             <template #default="{ row }"><span class="num date">{{ formatDateTime(row.assignedAt) }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="90" align="right">
+          <el-table-column label="操作" width="80" align="right">
             <template #default="{ row }">
               <el-button
                 link
