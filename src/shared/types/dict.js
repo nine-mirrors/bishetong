@@ -114,6 +114,11 @@ export const ACTION_LABELS = {
   PUBLISH_GRADE: '发布成绩',
   SIGN_PROJECT: '电子签名',
   ARCHIVE_PROJECT: '项目归档',
+  CREATE_BLIND_REVIEW: '分配盲审',
+  SUBMIT_BLIND_REVIEW: '提交盲审',
+  DELETE_BLIND_REVIEW: '撤回盲审',
+  AWARD_EXCELLENT: '评选优秀论文',
+  REVOKE_EXCELLENT: '撤销优秀论文',
 }
 
 export const ACTION_OPTIONS = [
