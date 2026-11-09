@@ -279,6 +279,19 @@ async function submit() {
   cursor: wait;
 }
 
+/* 触屏下扩大下载链接的命中区域（伪元素不参与布局，保留虚线下划线样式） */
+@media (pointer: coarse) {
+  .doc-link {
+    position: relative;
+  }
+
+  .doc-link::after {
+    content: '';
+    position: absolute;
+    inset: -12px -6px;
+  }
+}
+
 .result {
   display: flex;
   align-items: flex-start;

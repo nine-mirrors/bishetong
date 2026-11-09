@@ -636,11 +636,18 @@ onUnmounted(() => {
 
   .tabs {
     flex-wrap: wrap;
+    /* 给右下角 AI 悬浮球留出安全区，避免遮住页签文字 */
+    padding-right: 72px;
   }
 
   .tab {
-    padding: 8px 10px;
+    padding: 11px 10px;
     font-size: 12px;
+    min-height: 40px;
+  }
+
+  .back {
+    padding: 12px 0;
   }
 
   .steps :deep(.el-step__title) {

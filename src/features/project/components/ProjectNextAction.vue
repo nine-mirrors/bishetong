@@ -213,4 +213,17 @@ const progress = computed(() => {
     justify-content: space-between;
   }
 }
+
+@media (max-width: 640px) {
+  /* 窄屏改为上下排，按钮靠左，避开右下角 AI 悬浮球 */
+  .side {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .side :deep(.el-button) {
+    align-self: flex-start;
+  }
+}
 </style>

@@ -720,6 +720,9 @@ button:focus-visible,
     min-height: 40px;
   }
 
+  .el-pagination.is-background .btn-prev,
+  .el-pagination.is-background .btn-next,
+  .el-pagination.is-background .el-pager li,
   .el-pagination .btn-prev,
   .el-pagination .btn-next,
   .el-pagination .el-pager li {

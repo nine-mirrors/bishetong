@@ -1003,7 +1003,8 @@ function handleNotificationClick(item) {
   .sidebar {
     position: sticky;
     top: 0;
-    z-index: 30;
+    /* 必须高于 .nav-scrim(40)，否则抽屉与关闭按钮会被遮罩盖住、无法点击 */
+    z-index: 46;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -1184,6 +1185,13 @@ function handleNotificationClick(item) {
 
   .content-foot {
     padding: 0 12px 24px;
+  }
+
+  /* 触屏下把顶栏图标可点区域补到 40px */
+  .search-trigger,
+  .icon-btn {
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

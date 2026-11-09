@@ -456,6 +456,20 @@ async function handleDownload(document) {
   cursor: wait;
 }
 
+/* 触屏下把文本型操作的可点区域补到 ~40px，视觉位置不变 */
+@media (pointer: coarse) {
+  .doc-name {
+    padding: 10px 0;
+    margin: -10px 0;
+  }
+
+  .doc-action,
+  .doc-download {
+    padding: 12px 6px;
+    margin: -12px -6px;
+  }
+}
+
 @media (max-width: 640px) {
   .doc-actions {
     width: 100%;
