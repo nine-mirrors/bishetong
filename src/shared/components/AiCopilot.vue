@@ -5,6 +5,8 @@
       class="ai-fab"
       :class="{ open: visible }"
       aria-label="AI 助教"
+      aria-haspopup="dialog"
+      :aria-expanded="visible"
       @click="openCopilot"
     >
       <span class="fab-ring" aria-hidden="true" />
@@ -303,8 +305,8 @@ async function send(preset) {
 <style scoped>
 .ai-fab {
   position: fixed;
-  right: 28px;
-  bottom: 28px;
+  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   z-index: 1800;
   display: flex;
   align-items: center;
@@ -324,12 +326,14 @@ async function send(preset) {
     transform 0.2s ease;
 }
 
-.ai-fab:hover {
-  width: 138px;
-  justify-content: flex-start;
-  padding-left: 16px;
-  gap: 10px;
-  transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) {
+  .ai-fab:hover {
+    width: 138px;
+    justify-content: flex-start;
+    padding-left: 16px;
+    gap: 10px;
+    transform: translateY(-2px);
+  }
 }
 
 .fab-ring {
@@ -360,9 +364,11 @@ async function send(preset) {
     opacity 0.2s ease;
 }
 
-.ai-fab:hover .fab-label {
-  max-width: 86px;
-  opacity: 1;
+@media (hover: hover) and (pointer: fine) {
+  .ai-fab:hover .fab-label {
+    max-width: 86px;
+    opacity: 1;
+  }
 }
 
 .fab-status {
@@ -665,19 +671,19 @@ async function send(preset) {
 
 @media (max-width: 600px) {
   .ai-fab {
-    right: 18px;
-    bottom: 18px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: 48px;
+    height: 48px;
   }
 
-  .ai-fab:hover {
-    width: 56px;
-    padding-left: 0;
-    gap: 0;
+  .fab-icon {
+    font-size: 20px;
   }
 
-  .ai-fab:hover .fab-label {
-    max-width: 0;
-    opacity: 0;
+  .fab-status {
+    top: 6px;
+    right: 6px;
   }
 }
 

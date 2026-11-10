@@ -39,7 +39,8 @@
   --text-faint: #98a49e;
 
   /* 字体 */
-  --font-sans: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --font-sans:
+    'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
 
   /* 字号 */
@@ -123,6 +124,11 @@ html,
 body,
 #app {
   min-height: 100%;
+}
+
+/* 键盘聚焦时把目标滚到悬浮球上方，避免被固定元素完全遮住（WCAG 2.4.11） */
+html {
+  scroll-padding-bottom: 96px;
 }
 
 body {
@@ -292,7 +298,9 @@ body::before {
   border: 1px solid var(--line);
   border-radius: var(--border-radius-base);
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+  transition:
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
 .panel:hover {

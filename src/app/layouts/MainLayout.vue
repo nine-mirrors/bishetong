@@ -865,7 +865,8 @@ function handleNotificationClick(item) {
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 28px 32px 40px;
+  /* 底部预留 AI 悬浮球高度，避免最后一行内容被遮挡 */
+  padding: 28px 32px 88px;
 }
 
 .content-foot {
@@ -1141,7 +1142,7 @@ function handleNotificationClick(item) {
   }
 
   .content {
-    padding: 20px 16px 32px;
+    padding: 20px 16px 88px;
   }
 
   .topbar-date {
