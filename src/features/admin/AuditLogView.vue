@@ -2,6 +2,8 @@
 // ── 审计日志（教务） ──
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { CopyDocument } from '@element-plus/icons-vue'
 import { fetchLogs } from '@/shared/api/log.js'
 import { ACTION_LABELS, ACTION_OPTIONS, ROLE, TARGET_TYPE_LABELS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
@@ -61,6 +63,35 @@ function handlePageChange(page) {
   loadLogs()
 }
 
+// 长 ID 在列表里只展示前 8 位，完整值通过悬停和复制获取
+function shortId(id) {
+  const value = String(id || '')
+  if (!value) return '—'
+  return value.length > 12 ? `${value.slice(0, 8)}…` : value
+}
+
+async function copyObjectId(id) {
+  if (!id) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(String(id))
+    } else {
+      const box = document.createElement('textarea')
+      box.value = String(id)
+      box.setAttribute('readonly', '')
+      box.style.position = 'fixed'
+      box.style.opacity = '0'
+      document.body.appendChild(box)
+      box.select()
+      document.execCommand('copy')
+      document.body.removeChild(box)
+    }
+    ElMessage.success('对象 ID 已复制')
+  } catch {
+    ElMessage.error('复制失败，请手动复制')
+  }
+}
+
 applyRouteQuery()
 onMounted(loadLogs)
 
@@ -113,7 +144,7 @@ watch(
           <h2 class="section-title">操作记录</h2>
           <span class="panel-count num">{{ total }} ITEMS</span>
         </div>
-        <span class="panel-note">只读，不可编辑</span>
+        <span class="panel-note">只读，不可编辑 · 点击 ID 复制</span>
       </div>
 
       <div v-if="loadError && !loading" class="state-wrap">
@@ -153,9 +184,25 @@ watch(
             </template>
           </el-table-column>
 
-          <el-table-column label="对象 ID" min-width="220">
+          <el-table-column label="对象 ID" min-width="180">
             <template #default="{ row }">
-              <span class="object-id num">{{ row.targetId }}</span>
+              <el-tooltip
+                v-if="row.targetId"
+                :content="row.targetId"
+                placement="top"
+                :show-after="300"
+              >
+                <button
+                  type="button"
+                  class="id-button num"
+                  :aria-label="`复制对象 ID：${row.targetId}`"
+                  @click="copyObjectId(row.targetId)"
+                >
+                  <span>{{ shortId(row.targetId) }}</span>
+                  <el-icon class="id-copy" aria-hidden="true"><CopyDocument /></el-icon>
+                </button>
+              </el-tooltip>
+              <span v-else class="cell-sub">—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -174,7 +221,18 @@ watch(
             {{ row.user?.name || '已删除用户' }} · {{ ROLE[row.user?.role]?.label || '—' }} ·
             {{ TARGET_TYPE_LABELS[row.targetType] || row.targetType }}
           </p>
-          <p class="object-id num" :title="row.targetId">ID {{ row.targetId }}</p>
+          <p v-if="row.targetId" class="object-id num">
+            <span class="id-label">对象 ID</span>
+            <button
+              type="button"
+              class="id-button"
+              :aria-label="`复制对象 ID：${row.targetId}`"
+              @click="copyObjectId(row.targetId)"
+            >
+              {{ shortId(row.targetId) }}
+              <el-icon class="id-copy" aria-hidden="true"><CopyDocument /></el-icon>
+            </button>
+          </p>
         </article>
         <EmptyState
           v-if="!loading && rows.length === 0"
@@ -275,6 +333,54 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.id-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.id-button:hover,
+.id-button:focus-visible {
+  border-color: var(--line);
+  background: var(--jade-100);
+  color: var(--jade-700);
+}
+
+.id-button:focus-visible {
+  outline: none;
+}
+
+.id-copy {
+  font-size: 11px;
+  opacity: 0.35;
+  transition: opacity 0.16s ease;
+}
+
+.id-button:hover .id-copy,
+.id-button:focus-visible .id-copy {
+  opacity: 1;
+}
+
+.id-label {
+  margin-right: 4px;
+  font-family: var(--font-sans);
+  color: var(--text-faint);
 }
 
 .state-wrap {
