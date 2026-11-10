@@ -377,7 +377,7 @@ function handlePageChange(page) {
   color: var(--text-faint);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .table-wrap {
     display: none;
   }
@@ -385,7 +385,9 @@ function handlePageChange(page) {
   .review-cards {
     display: flex;
   }
+}
 
+@media (max-width: 640px) {
   .panel-foot {
     padding: 14px 16px;
   }

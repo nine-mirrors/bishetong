@@ -423,7 +423,7 @@ async function handleRevoke(row) {
   color: var(--text-faint);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .table-wrap {
     display: none;
   }
@@ -431,7 +431,9 @@ async function handleRevoke(row) {
   .candidate-cards {
     display: flex;
   }
+}
 
+@media (max-width: 640px) {
   .page-head-actions :deep(.el-radio-group) {
     display: flex;
     width: 100%;

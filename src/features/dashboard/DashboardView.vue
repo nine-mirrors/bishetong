@@ -697,6 +697,18 @@ function openProject(id) {
   }
 }
 
+@media (max-width: 768px) {
+  .table-wrap {
+    display: none;
+  }
+
+  .risk-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+}
+
 @media (max-width: 640px) {
   .kpi-grid {
     gap: 10px;
@@ -715,16 +727,6 @@ function openProject(id) {
   .chart-grid {
     gap: 12px;
     margin-bottom: 12px;
-  }
-
-  .table-wrap {
-    display: none;
-  }
-
-  .risk-cards {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
   }
 
   .quality-actions {
