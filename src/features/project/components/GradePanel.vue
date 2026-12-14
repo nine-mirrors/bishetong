@@ -1,24 +1,19 @@
 <script setup>
 // ── 项目详情 · 合规检查与评阅成绩 ──
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchCompliance,
   fetchGrade,
   publishGrade,
-  saveGrade,
 } from '@/shared/api/project.js'
 import { aiAssist } from '@/shared/api/ai.js'
 import { formatDateTime } from '@/shared/utils/format.js'
-import {
-  PLAGIARISM_THRESHOLDS,
-  computeFinalScore,
-  gradeLevel,
-  plagiarismTone,
-} from '@rules/grading.js'
+import { plagiarismTone } from '@rules/grading.js'
 import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
+import GradeEntryDialog from './GradeEntryDialog.vue'
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -63,73 +58,10 @@ const complianceTagType = computed(() => {
 
 // ── 成绩编辑 ──
 const editVisible = ref(false)
-const saving = ref(false)
 const publishing = ref(false)
-const form = reactive({
-  advisorScore: null,
-  reviewerScore: null,
-  defenseScore: null,
-  plagiarismRate: null,
-  defenseGroup: '',
-  defenseLocation: '',
-  defenseAt: '',
-})
 
 function openEdit() {
-  form.advisorScore = grade.value?.advisorScore ?? null
-  form.reviewerScore = grade.value?.reviewerScore ?? null
-  form.defenseScore = grade.value?.defenseScore ?? null
-  form.plagiarismRate = grade.value?.plagiarismRate ?? null
-  form.defenseGroup = grade.value?.defenseGroup || ''
-  form.defenseLocation = grade.value?.defenseLocation || ''
-  form.defenseAt = grade.value?.defenseAt
-    ? new Date(grade.value.defenseAt).toISOString().slice(0, 19)
-    : ''
   editVisible.value = true
-}
-
-const previewFinal = computed(() =>
-  computeFinalScore({
-    advisorScore: form.advisorScore,
-    reviewerScore: form.reviewerScore,
-    defenseScore: form.defenseScore,
-  }),
-)
-
-const previewLevel = computed(() => gradeLevel(previewFinal.value) || '')
-
-async function submitGrade() {
-  const { advisorScore, reviewerScore, defenseScore } = form
-  if (advisorScore === null || reviewerScore === null || defenseScore === null) {
-    ElMessage.warning('请先填写导师、评阅、答辩三项评分')
-    return
-  }
-  const invalid = [advisorScore, reviewerScore, defenseScore].some(
-    (score) => score < 0 || score > 100,
-  )
-  if (invalid) {
-    ElMessage.warning('评分需在 0 - 100 之间')
-    return
-  }
-  saving.value = true
-  try {
-    grade.value = await saveGrade(props.projectId, {
-      advisorScore: form.advisorScore,
-      reviewerScore: form.reviewerScore,
-      defenseScore: form.defenseScore,
-      plagiarismRate: form.plagiarismRate,
-      defenseGroup: form.defenseGroup,
-      defenseLocation: form.defenseLocation,
-      defenseAt: form.defenseAt || null,
-    })
-    ElMessage.success('成绩已保存')
-    editVisible.value = false
-    loadData()
-  } catch (error) {
-    ElMessage.error(error.message)
-  } finally {
-    saving.value = false
-  }
 }
 
 async function handlePublish() {
@@ -159,17 +91,6 @@ const plagiarismHint = computed(() => {
   const tone = plagiarismTone(grade.value?.plagiarismRate)
   if (tone === 'danger') return '查重率偏高，建议复核后再发布'
   if (tone === 'warning') return '查重率接近警戒线，请留意'
-  return ''
-})
-
-const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
-const formPlagiarismHint = computed(() => {
-  if (formPlagiarismTone.value === 'danger') {
-    return `超过 ${PLAGIARISM_THRESHOLDS.danger}%，通常需要整改后重新查重`
-  }
-  if (formPlagiarismTone.value === 'warning') {
-    return `超过 ${PLAGIARISM_THRESHOLDS.warn}%，请确认是否在学校允许范围内`
-  }
   return ''
 })
 
@@ -325,57 +246,12 @@ async function generateAdvice() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="editVisible" title="录入评阅与成绩" width="680px">
-      <el-form label-position="top">
-        <div class="form-grid cols-3">
-          <el-form-item label="导师评分（30%）">
-            <el-input-number v-model="form.advisorScore" :min="0" :max="100" :precision="1" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="评阅评分（30%）">
-            <el-input-number v-model="form.reviewerScore" :min="0" :max="100" :precision="1" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="答辩评分（40%）">
-            <el-input-number v-model="form.defenseScore" :min="0" :max="100" :precision="1" controls-position="right" />
-          </el-form-item>
-        </div>
-
-        <div class="preview">
-          <span class="preview-label">自动计算总评</span>
-          <span class="preview-value num">{{ previewFinal ?? '—' }}</span>
-          <span class="preview-level">{{ previewLevel || '三项齐全后计算' }}</span>
-        </div>
-
-        <div class="form-grid">
-          <el-form-item label="查重率（%）">
-            <el-input-number v-model="form.plagiarismRate" :min="0" :max="100" :precision="1" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="答辩时间">
-            <el-date-picker
-              v-model="form.defenseAt"
-              type="datetime"
-              value-format="YYYY-MM-DDTHH:mm:ss"
-              placeholder="选择答辩时间"
-            />
-          </el-form-item>
-        </div>
-        <p v-if="formPlagiarismHint" class="plagiarism-hint" :class="formPlagiarismTone">
-          {{ formPlagiarismHint }}
-        </p>
-
-        <div class="form-grid">
-          <el-form-item label="答辩组">
-            <el-input v-model="form.defenseGroup" maxlength="40" />
-          </el-form-item>
-          <el-form-item label="答辩地点">
-            <el-input v-model="form.defenseLocation" maxlength="60" />
-          </el-form-item>
-        </div>
-      </el-form>
-      <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitGrade">保存</el-button>
-      </template>
-    </el-dialog>
+    <GradeEntryDialog
+      v-model="editVisible"
+      :project-id="projectId"
+      :grade="grade"
+      @saved="loadData"
+    />
   </div>
 </template>
 
@@ -571,45 +447,6 @@ async function generateAdvice() {
   color: var(--text-primary);
 }
 
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.form-grid.cols-3 {
-  grid-template-columns: repeat(3, 1fr);
-}
-
-.preview {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin: 0 0 18px;
-  padding: 12px 14px;
-  background: var(--surface-soft);
-  border: 1px solid var(--line-soft);
-  border-radius: 4px;
-}
-
-.preview-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: var(--text-faint);
-}
-
-.preview-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--jade-700);
-}
-
-.preview-level {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
 .plagiarism-alert {
   display: flex;
   align-items: center;
@@ -644,21 +481,6 @@ async function generateAdvice() {
   flex-shrink: 0;
 }
 
-.plagiarism-hint {
-  margin: -4px 0 14px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-faint);
-}
-
-.plagiarism-hint.warning {
-  color: var(--amber-600);
-}
-
-.plagiarism-hint.danger {
-  color: var(--clay-600);
-}
-
 .grade-facts dd.warning {
   color: var(--amber-600);
 }
@@ -678,11 +500,6 @@ async function generateAdvice() {
   }
 
   .grade-facts {
-    grid-template-columns: 1fr;
-  }
-
-  .form-grid,
-  .form-grid.cols-3 {
     grid-template-columns: 1fr;
   }
 }

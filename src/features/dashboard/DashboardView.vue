@@ -10,6 +10,8 @@ import { RISK_LEVEL } from '@/shared/types/dict.js'
 import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
+import KpiGrid from './components/KpiGrid.vue'
+import HighRiskProjects from './components/HighRiskProjects.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -114,16 +116,7 @@ function openProject(id) {
     </div>
 
     <template v-else-if="data">
-      <div class="kpi-grid">
-        <article v-for="item in stats" :key="item.label" class="kpi">
-          <div class="kpi-top">
-            <span class="kpi-label">{{ item.label }}</span>
-            <span class="kpi-index num">{{ item.index }}</span>
-          </div>
-          <strong class="kpi-value num"><AnimatedNumber :value="item.value" /></strong>
-          <span class="kpi-note">{{ item.note }}</span>
-        </article>
-      </div>
+      <KpiGrid :stats="stats" />
 
       <div class="chart-grid">
         <section class="panel">
@@ -250,57 +243,7 @@ function openProject(id) {
         </div>
       </section>
 
-      <section class="panel">
-        <div class="panel-head">
-          <div class="panel-title">
-            <h2 class="section-title">高风险项目</h2>
-            <span class="panel-count num">TOP 5</span>
-          </div>
-          <span class="panel-note">按风险分倒序</span>
-        </div>
-        <div class="table-wrap">
-          <el-table :data="data.topRiskProjects" empty-text="暂无项目">
-            <el-table-column label="项目" min-width="300">
-              <template #default="{ row }">
-                <button type="button" class="project-link" @click="openProject(row.projectId)">
-                  {{ row.title }}
-                </button>
-              </template>
-            </el-table-column>
-            <el-table-column prop="student" label="学生" width="130" />
-            <el-table-column label="风险分" width="120">
-              <template #default="{ row }">
-                <span class="risk-score num" :style="{ color: riskColor(row.level) }">{{ row.score }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="等级" width="110">
-              <template #default="{ row }">
-                <el-tag :type="RISK_LEVEL[row.level].elType" effect="light">{{ row.levelLabel }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="" width="90" align="right">
-              <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openProject(row.projectId)">查看 →</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-
-        <ul class="risk-cards">
-          <li v-for="row in data.topRiskProjects" :key="row.projectId" class="risk-card">
-            <button type="button" class="risk-card-hit" @click="openProject(row.projectId)">
-              <span class="risk-card-title">{{ row.title }}</span>
-              <span class="risk-card-meta">
-                <span>{{ row.student || '—' }}</span>
-                <span class="risk-score num" :style="{ color: riskColor(row.level) }">
-                  {{ row.score }} · {{ row.levelLabel }}
-                </span>
-              </span>
-            </button>
-          </li>
-          <li v-if="!data.topRiskProjects.length" class="risk-card-empty">暂无高风险项目</li>
-        </ul>
-      </section>
+      <HighRiskProjects :projects="data.topRiskProjects" @select="openProject" />
 
       <section v-if="auth.isAdmin && data.advisorLoad.length" class="panel">
         <div class="panel-head">
@@ -330,59 +273,6 @@ function openProject(id) {
 </template>
 
 <style scoped>
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.kpi {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 18px 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--border-radius-base);
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.kpi:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-base);
-}
-
-.kpi-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.kpi-label {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.kpi-index {
-  font-size: 9px;
-  letter-spacing: 0.1em;
-  color: var(--text-faint);
-}
-
-.kpi-value {
-  font-size: 34px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
-
-.kpi-note {
-  font-size: 10.5px;
-  color: var(--text-faint);
-}
-
 .chart-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -512,10 +402,6 @@ function openProject(id) {
   color: var(--text-faint);
 }
 
-.table-wrap {
-  padding: 0 20px 8px;
-}
-
 .grade-body {
   display: grid;
   grid-template-columns: 220px 1fr;
@@ -589,80 +475,6 @@ function openProject(id) {
   flex-shrink: 0;
 }
 
-.project-link {
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
-
-.project-link:hover {
-  color: var(--jade-600);
-}
-
-.risk-score {
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.risk-cards {
-  display: none;
-  list-style: none;
-  margin: 0;
-  padding: 0 16px 16px;
-}
-
-.risk-card-hit {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--border-radius-base);
-  background: var(--surface);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease;
-}
-
-.risk-card-hit:hover {
-  border-color: var(--jade-300);
-  background: var(--surface-soft);
-}
-
-.risk-card-hit:focus-visible {
-  outline: 2px solid var(--jade-500);
-  outline-offset: 2px;
-}
-
-.risk-card-title {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--text-primary);
-}
-
-.risk-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.risk-card-empty {
-  padding: 16px;
-  font-size: 12px;
-  color: var(--text-faint);
-  text-align: center;
-}
-
 @media (max-width: 1100px) {
   .kpi-grid {
     grid-template-columns: repeat(2, 1fr);
@@ -697,33 +509,7 @@ function openProject(id) {
   }
 }
 
-@media (max-width: 768px) {
-  .table-wrap {
-    display: none;
-  }
-
-  .risk-cards {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-}
-
 @media (max-width: 640px) {
-  .kpi-grid {
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-
-  .kpi {
-    padding: 14px;
-    gap: 8px;
-  }
-
-  .kpi-value {
-    font-size: 28px;
-  }
-
   .chart-grid {
     gap: 12px;
     margin-bottom: 12px;
