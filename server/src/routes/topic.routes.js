@@ -22,11 +22,8 @@ router.get(
       ...(status ? { status } : {}),
       ...(keyword
         ? {
-          OR: [
-            { title: { contains: keyword } },
-            { description: { contains: keyword } },
-          ],
-        }
+            OR: [{ title: { contains: keyword } }, { description: { contains: keyword } }],
+          }
         : {}),
     }
 
@@ -54,6 +51,21 @@ router.get(
   }),
 )
 
+// 可选择导师列表：教务发布课题时指定课题归属
+// 必须注册在 /:id 之前，否则会被动态路由捕获
+router.get(
+  '/advisors',
+  requireRole('ADVISOR', 'ADMIN'),
+  asyncHandler(async (_req, res) => {
+    const list = await prisma.user.findMany({
+      where: { role: 'ADVISOR', isActive: true },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, department: true },
+    })
+    res.json(list)
+  }),
+)
+
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
@@ -77,23 +89,36 @@ router.get(
   }),
 )
 
-// 导师 / 教务发布课题
+// 导师 / 教务发布课题：导师发布归属本人，教务发布必须显式指定导师
 router.post(
   '/',
   requireRole('ADVISOR', 'ADMIN'),
   asyncHandler(async (req, res) => {
-    const { title, description, capacity } = req.body || {}
+    const { title, description, capacity, advisorId } = req.body || {}
     if (!title || !description) throw new HttpError(400, '课题名称和简介不能为空')
 
     const seats = Number(capacity) || 1
     if (seats < 1 || seats > 5) throw new HttpError(400, '名额需在 1—5 之间')
+
+    let ownerId = req.user.id
+    if (req.user.role === 'ADMIN') {
+      if (!advisorId) throw new HttpError(400, '请选择课题归属导师')
+      const advisor = await prisma.user.findUnique({
+        where: { id: String(advisorId) },
+        select: { id: true, role: true, isActive: true },
+      })
+      if (!advisor || advisor.role !== 'ADVISOR' || !advisor.isActive) {
+        throw new HttpError(400, '课题归属导师不存在或不可用')
+      }
+      ownerId = advisor.id
+    }
 
     const topic = await prisma.topic.create({
       data: {
         title,
         description,
         capacity: seats,
-        advisorId: req.user.id,
+        advisorId: ownerId,
       },
     })
 

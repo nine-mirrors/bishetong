@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
-import { applyTopic, createTopic, fetchTopics } from '@/shared/api/topic.js'
+import { applyTopic, createTopic, fetchTopicAdvisors, fetchTopics } from '@/shared/api/topic.js'
 import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
@@ -167,16 +167,32 @@ async function submitApply() {
 const createVisible = ref(false)
 const createRef = ref(null)
 const creating = ref(false)
-const createForm = reactive({ title: '', description: '', capacity: 1 })
+const createForm = reactive({ title: '', description: '', capacity: 1, advisorId: '' })
+const advisors = ref([])
+const advisorsLoading = ref(false)
 
 const createRules = {
   title: [{ required: true, message: '请输入课题名称', trigger: 'blur' }],
   description: [{ required: true, message: '请输入课题简介', trigger: 'blur' }],
   capacity: [{ required: true, message: '请设置名额', trigger: 'change' }],
+  advisorId: [{ required: true, message: '请选择课题归属导师', trigger: 'change' }],
 }
 
-function openCreate() {
+async function openCreate() {
   createVisible.value = true
+  createForm.advisorId = ''
+  if (!auth.isAdmin) return
+  advisorsLoading.value = true
+  try {
+    advisors.value = await fetchTopicAdvisors()
+    if (advisors.value.length === 0) {
+      ElMessage.warning('暂无可用导师，请先在用户管理中创建导师账号')
+    }
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    advisorsLoading.value = false
+  }
 }
 
 async function submitCreate() {
@@ -186,12 +202,18 @@ async function submitCreate() {
 
   creating.value = true
   try {
-    await createTopic({ ...createForm })
+    await createTopic({
+      title: createForm.title,
+      description: createForm.description,
+      capacity: createForm.capacity,
+      ...(auth.isAdmin ? { advisorId: createForm.advisorId } : {}),
+    })
     ElMessage.success('课题已发布')
     createVisible.value = false
     createForm.title = ''
     createForm.description = ''
     createForm.capacity = 1
+    createForm.advisorId = ''
     handleReset()
   } catch (error) {
     ElMessage.error(error.message)
@@ -464,6 +486,21 @@ function seatPercent(row) {
             show-word-limit
             placeholder="研究内容、预期成果、对学生的要求"
           />
+        </el-form-item>
+        <el-form-item v-if="auth.isAdmin" label="归属导师" prop="advisorId">
+          <el-select
+            v-model="createForm.advisorId"
+            :loading="advisorsLoading"
+            placeholder="请选择课题归属导师"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="advisor in advisors"
+              :key="advisor.id"
+              :label="advisor.department ? `${advisor.name} · ${advisor.department}` : advisor.name"
+              :value="advisor.id"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="名额" prop="capacity">
           <el-input-number v-model="createForm.capacity" :min="1" :max="5" />
