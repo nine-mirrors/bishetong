@@ -38,8 +38,8 @@ services:
       - '3100:3100'
     volumes:
       - uploads:/app/uploads
-    # db push 仅用于比赛演示的初始化；生产环境请改用 prisma migrate deploy 管理迁移
-    command: sh -c "npx prisma db push && node src/index.js"
+    # 通过 prisma migrate 管理表结构：新库建基线，存量 db push 库自动补记基线后再增量迁移
+    command: sh -c "node scripts/migrate-deploy.mjs && node src/index.js"
 
   web:
     build: .

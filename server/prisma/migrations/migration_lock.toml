@@ -1,0 +1,2 @@
+# Prisma 迁移锁文件：记录数据库 provider，请勿手动修改
+provider = "mysql"

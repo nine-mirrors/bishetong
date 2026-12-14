@@ -13,5 +13,6 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package*.json ./
 COPY prisma ./prisma
 COPY src ./src
+COPY scripts ./scripts
 EXPOSE 3100
 CMD ["node", "src/index.js"]
