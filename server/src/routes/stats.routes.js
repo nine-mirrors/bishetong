@@ -4,19 +4,13 @@ import { prisma } from '../lib/prisma.js'
 import { asyncHandler } from '../middlewares/asyncHandler.js'
 import { authenticate, requireRole } from '../middlewares/auth.js'
 import { computeRisk } from '../services/risk.service.js'
-import { PHASE_ORDER } from '../services/project.service.js'
+import { PHASE_ORDER, PHASE_LABELS } from '../domain/project.js'
+import { GRADE_LEVELS } from '../domain/grading.js'
+import { projectScope, applicationScope } from '../domain/scope.js'
 
 const router = Router()
 
 router.use(authenticate)
-
-const PHASE_LABELS = {
-  TOPIC: '选题',
-  PROPOSAL: '开题',
-  MIDTERM: '中期',
-  DEFENSE: '答辩',
-  ARCHIVED: '已归档',
-}
 
 const RISK_LABELS = {
   HIGH: '高风险',
@@ -28,11 +22,8 @@ router.get(
   '/overview',
   requireRole('ADVISOR', 'ADMIN'),
   asyncHandler(async (req, res) => {
-    const projectWhere = req.user.role === 'ADVISOR' ? { advisorId: req.user.id } : {}
-    const applicationWhere =
-      req.user.role === 'ADVISOR'
-        ? { status: 'PENDING', topic: { advisorId: req.user.id } }
-        : { status: 'PENDING' }
+    const projectWhere = projectScope(req.user)
+    const applicationWhere = { status: 'PENDING', ...applicationScope(req.user) }
 
     // 规模说明：当前按学院体量（千级项目）一次性聚合并用纯函数计算风险。
     // 若项目数继续增长，可将 phase / grade 分布改为 prisma.groupBy + SQL 聚合，
@@ -108,7 +99,7 @@ router.get(
           ).toFixed(1),
         )
       : null
-    const gradeLevels = ['优秀', '良好', '中等', '及格', '不及格']
+    const gradeLevels = GRADE_LEVELS.map((item) => item.label)
     const gradeSummary = {
       total: projects.length,
       graded: graded.length,

@@ -251,11 +251,11 @@ onUnmounted(() => {
         </div>
 
         <el-steps :active="phaseIndex" finish-status="success" align-center class="steps">
-          <el-step title="选题" />
-          <el-step title="开题" />
-          <el-step title="中期" />
-          <el-step title="答辩" />
-          <el-step title="归档" />
+          <el-step
+            v-for="phase in PHASE_STEPS"
+            :key="phase"
+            :title="PROJECT_PHASE[phase].label"
+          />
         </el-steps>
       </section>
 

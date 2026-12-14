@@ -1,4 +1,7 @@
 // ── 角色字典 ──
+// 阶段中文名与推进顺序统一来自后端领域常量，避免两端口径漂移
+import { PHASE_ORDER, PHASE_LABELS, PHASE_NEXT as PHASE_NEXT_RULE } from '@rules/project.js'
+
 export const ROLE = {
   STUDENT: { label: '学生', elType: 'primary' },
   ADVISOR: { label: '导师', elType: 'success' },
@@ -32,13 +35,17 @@ export const APPLICATION_STATUS_OPTIONS = [
 ]
 
 // ── 项目阶段字典 ──
-export const PROJECT_PHASE = {
-  TOPIC: { label: '选题', elType: 'info' },
-  PROPOSAL: { label: '开题', elType: 'primary' },
-  MIDTERM: { label: '中期', elType: 'warning' },
-  DEFENSE: { label: '答辩', elType: 'danger' },
-  ARCHIVED: { label: '已归档', elType: 'success' },
+const PHASE_EL_TYPE = {
+  TOPIC: 'info',
+  PROPOSAL: 'primary',
+  MIDTERM: 'warning',
+  DEFENSE: 'danger',
+  ARCHIVED: 'success',
 }
+
+export const PROJECT_PHASE = Object.fromEntries(
+  PHASE_ORDER.map((phase) => [phase, { label: PHASE_LABELS[phase], elType: PHASE_EL_TYPE[phase] }]),
+)
 
 // ── 里程碑状态字典 ──
 export const MILESTONE_STATUS = {
@@ -58,22 +65,12 @@ export const RISK_LEVEL = {
 // ── 项目阶段选项与推进顺序 ──
 export const PROJECT_PHASE_OPTIONS = [
   { label: '全部', value: '' },
-  { label: '选题', value: 'TOPIC' },
-  { label: '开题', value: 'PROPOSAL' },
-  { label: '中期', value: 'MIDTERM' },
-  { label: '答辩', value: 'DEFENSE' },
-  { label: '已归档', value: 'ARCHIVED' },
+  ...PHASE_ORDER.map((phase) => ({ label: PHASE_LABELS[phase], value: phase })),
 ]
 
-export const PHASE_STEPS = ['TOPIC', 'PROPOSAL', 'MIDTERM', 'DEFENSE', 'ARCHIVED']
+export const PHASE_STEPS = PHASE_ORDER
 
-export const PHASE_NEXT = {
-  TOPIC: 'PROPOSAL',
-  PROPOSAL: 'MIDTERM',
-  MIDTERM: 'DEFENSE',
-  DEFENSE: 'ARCHIVED',
-  ARCHIVED: null,
-}
+export const PHASE_NEXT = PHASE_NEXT_RULE
 
 // ── 项目状态字典 ──
 export const PROJECT_STATUS = {

@@ -1,4 +1,6 @@
 // ── 归档 HTML 生成 ──
+import { PHASE_LABELS } from '../domain/project.js'
+
 function escapeHtml(text) {
   return String(text ?? '')
     .replace(/&/g, '&amp;')
@@ -10,14 +12,6 @@ function escapeHtml(text) {
 function formatDate(value) {
   if (!value) return '—'
   return new Date(value).toLocaleString('zh-CN')
-}
-
-const PHASE_LABELS = {
-  TOPIC: '选题',
-  PROPOSAL: '开题',
-  MIDTERM: '中期',
-  DEFENSE: '答辩',
-  ARCHIVED: '已归档',
 }
 
 const SIGN_LABELS = { STUDENT: '学生', ADVISOR: '导师', ADMIN: '教务' }
@@ -64,11 +58,11 @@ export function buildArchiveHtml(project) {
       return `<div class="sign">
         <div class="sign-role">${SIGN_LABELS[role]}</div>
         ${
-  signature
-    ? `<img src="${signature.imageData}" alt="${SIGN_LABELS[role]}签名" />
+          signature
+            ? `<img src="${signature.imageData}" alt="${SIGN_LABELS[role]}签名" />
            <div class="sign-meta">${escapeHtml(signature.user?.name || '')} · ${formatDate(signature.signedAt)}</div>`
-    : '<div class="sign-empty">未签署</div>'
-}
+            : '<div class="sign-empty">未签署</div>'
+        }
       </div>`
     })
     .join('')
@@ -120,11 +114,11 @@ export function buildArchiveHtml(project) {
 
     <h2>任务书</h2>
     ${
-  project.taskBook
-    ? `<p class="content">${escapeHtml(project.taskBook.content)}</p>
+      project.taskBook
+        ? `<p class="content">${escapeHtml(project.taskBook.content)}</p>
        ${project.taskBook.requirements ? `<p class="content">${escapeHtml(project.taskBook.requirements)}</p>` : ''}`
-    : '<p class="empty">暂无任务书</p>'
-}
+        : '<p class="empty">暂无任务书</p>'
+    }
 
     <h2>里程碑</h2>
     <table>

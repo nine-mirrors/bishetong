@@ -6,21 +6,16 @@ import { authenticate, requireRole } from '../middlewares/auth.js'
 import { HttpError } from '../utils/httpError.js'
 import { computeRisk } from '../services/risk.service.js'
 import { toCsv } from '../utils/csv.js'
+import {
+  PHASE_LABELS,
+  PROJECT_STATUS_LABELS,
+  APPLICATION_STATUS_LABELS,
+} from '../domain/project.js'
+import { projectScope, applicationScope } from '../domain/scope.js'
 
 const router = Router()
 
 router.use(authenticate, requireRole('ADVISOR', 'ADMIN'))
-
-const PHASE_LABELS = {
-  TOPIC: '选题',
-  PROPOSAL: '开题',
-  MIDTERM: '中期',
-  DEFENSE: '答辩',
-  ARCHIVED: '已归档',
-}
-
-const PROJECT_STATUS_LABELS = { ACTIVE: '进行中', COMPLETED: '已完成' }
-const APPLICATION_STATUS_LABELS = { PENDING: '待审核', APPROVED: '已通过', REJECTED: '已驳回' }
 
 function sendCsv(res, filename, content) {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
@@ -38,7 +33,7 @@ function stamp() {
 router.get(
   '/projects.csv',
   asyncHandler(async (req, res) => {
-    const where = req.user.role === 'ADVISOR' ? { advisorId: req.user.id } : {}
+    const where = projectScope(req.user)
 
     const projects = await prisma.project.findMany({
       where,
@@ -68,7 +63,19 @@ router.get(
     })
 
     const csv = toCsv(
-      ['项目名称', '学生', '学号', '导师', '阶段', '状态', '已通过里程碑', '里程碑总数', '风险分', '风险等级', '立项时间'],
+      [
+        '项目名称',
+        '学生',
+        '学号',
+        '导师',
+        '阶段',
+        '状态',
+        '已通过里程碑',
+        '里程碑总数',
+        '风险分',
+        '风险等级',
+        '立项时间',
+      ],
       rows,
     )
     sendCsv(res, `projects-${stamp()}.csv`, csv)
@@ -78,8 +85,7 @@ router.get(
 router.get(
   '/applications.csv',
   asyncHandler(async (req, res) => {
-    const where =
-      req.user.role === 'ADVISOR' ? { topic: { advisorId: req.user.id } } : {}
+    const where = applicationScope(req.user)
 
     const applications = await prisma.topicApplication.findMany({
       where,
@@ -148,7 +154,22 @@ router.get(
       })
 
     const csv = toCsv(
-      ['学生', '学号', '项目', '导师', '查重率(%)', '导师评分', '评阅评分', '答辩评分', '总评', '等级', '状态', '答辩组', '答辩地点', '答辩时间'],
+      [
+        '学生',
+        '学号',
+        '项目',
+        '导师',
+        '查重率(%)',
+        '导师评分',
+        '评阅评分',
+        '答辩评分',
+        '总评',
+        '等级',
+        '状态',
+        '答辩组',
+        '答辩地点',
+        '答辩时间',
+      ],
       rows,
     )
     sendCsv(res, `grades-${stamp()}.csv`, csv)

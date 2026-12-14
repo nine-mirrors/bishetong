@@ -14,6 +14,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // 跨端共享业务规则：只读引用后端领域常量，避免前后端各维护一份
+      '@rules': fileURLToPath(new URL('./server/src/domain', import.meta.url)),
     },
   },
   preview: {

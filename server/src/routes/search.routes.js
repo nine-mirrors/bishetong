@@ -3,6 +3,7 @@ import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
 import { asyncHandler } from '../middlewares/asyncHandler.js'
 import { authenticate } from '../middlewares/auth.js'
+import { projectScope, topicScope } from '../domain/scope.js'
 
 const router = Router()
 
@@ -11,24 +12,15 @@ router.use(authenticate)
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const keyword = String(req.query.q || '').trim().slice(0, 50)
+    const keyword = String(req.query.q || '')
+      .trim()
+      .slice(0, 50)
     if (!keyword) {
       return res.json({ topics: [], projects: [], users: [] })
     }
 
-    const topicWhere =
-      req.user.role === 'STUDENT'
-        ? { status: 'OPEN', title: { contains: keyword } }
-        : req.user.role === 'ADVISOR'
-          ? { advisorId: req.user.id, title: { contains: keyword } }
-          : { title: { contains: keyword } }
-
-    const projectWhere =
-      req.user.role === 'STUDENT'
-        ? { studentId: req.user.id, title: { contains: keyword } }
-        : req.user.role === 'ADVISOR'
-          ? { advisorId: req.user.id, title: { contains: keyword } }
-          : { title: { contains: keyword } }
+    const topicWhere = { ...topicScope(req.user), title: { contains: keyword } }
+    const projectWhere = { ...projectScope(req.user), title: { contains: keyword } }
 
     const [topics, projects, users] = await Promise.all([
       prisma.topic.findMany({
@@ -50,16 +42,16 @@ router.get(
       }),
       req.user.role === 'ADMIN'
         ? prisma.user.findMany({
-          where: {
-            OR: [
-              { name: { contains: keyword } },
-              { email: { contains: keyword } },
-              { studentNo: { contains: keyword } },
-            ],
-          },
-          take: 5,
-          select: { id: true, name: true, email: true, role: true },
-        })
+            where: {
+              OR: [
+                { name: { contains: keyword } },
+                { email: { contains: keyword } },
+                { studentNo: { contains: keyword } },
+              ],
+            },
+            take: 5,
+            select: { id: true, name: true, email: true, role: true },
+          })
         : Promise.resolve([]),
     ])
 

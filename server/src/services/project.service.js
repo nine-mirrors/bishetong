@@ -12,6 +12,3 @@ export function buildDefaultMilestones(start = new Date()) {
     dueDate: new Date(start.getTime() + item.offsetDays * 24 * 60 * 60 * 1000),
   }))
 }
-
-/** 阶段推进顺序 */
-export const PHASE_ORDER = ['TOPIC', 'PROPOSAL', 'MIDTERM', 'DEFENSE', 'ARCHIVED']

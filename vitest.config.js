@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@rules': fileURLToPath(new URL('./server/src/domain', import.meta.url)),
     },
   },
   test: {

@@ -10,6 +10,12 @@ import {
 } from '@/shared/api/project.js'
 import { aiAssist } from '@/shared/api/ai.js'
 import { formatDateTime } from '@/shared/utils/format.js'
+import {
+  PLAGIARISM_THRESHOLDS,
+  computeFinalScore,
+  gradeLevel,
+  plagiarismTone,
+} from '@rules/grading.js'
 import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
@@ -82,23 +88,15 @@ function openEdit() {
   editVisible.value = true
 }
 
-const previewFinal = computed(() => {
-  const { advisorScore, reviewerScore, defenseScore } = form
-  if (advisorScore === null || reviewerScore === null || defenseScore === null) return null
-  return Number(
-    (advisorScore * 0.3 + reviewerScore * 0.3 + defenseScore * 0.4).toFixed(1),
-  )
-})
+const previewFinal = computed(() =>
+  computeFinalScore({
+    advisorScore: form.advisorScore,
+    reviewerScore: form.reviewerScore,
+    defenseScore: form.defenseScore,
+  }),
+)
 
-const previewLevel = computed(() => {
-  const score = previewFinal.value
-  if (score === null) return ''
-  if (score >= 90) return '优秀'
-  if (score >= 80) return '良好'
-  if (score >= 70) return '中等'
-  if (score >= 60) return '及格'
-  return '不及格'
-})
+const previewLevel = computed(() => gradeLevel(previewFinal.value) || '')
 
 async function submitGrade() {
   const { advisorScore, reviewerScore, defenseScore } = form
@@ -156,17 +154,7 @@ async function handlePublish() {
 
 const published = computed(() => grade.value?.status === 'PUBLISHED')
 
-// ── 查重率阈值提示 ──
-const PLAGIARISM_WARN = 15
-const PLAGIARISM_DANGER = 30
-
-function plagiarismTone(rate) {
-  if (rate === null || rate === undefined) return ''
-  if (rate >= PLAGIARISM_DANGER) return 'danger'
-  if (rate >= PLAGIARISM_WARN) return 'warning'
-  return ''
-}
-
+// ── 查重率阈值提示（阈值来自共享规则） ──
 const plagiarismHint = computed(() => {
   const tone = plagiarismTone(grade.value?.plagiarismRate)
   if (tone === 'danger') return '查重率偏高，建议复核后再发布'
@@ -176,8 +164,12 @@ const plagiarismHint = computed(() => {
 
 const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
 const formPlagiarismHint = computed(() => {
-  if (formPlagiarismTone.value === 'danger') return '超过 30%，通常需要整改后重新查重'
-  if (formPlagiarismTone.value === 'warning') return '超过 15%，请确认是否在学校允许范围内'
+  if (formPlagiarismTone.value === 'danger') {
+    return `超过 ${PLAGIARISM_THRESHOLDS.danger}%，通常需要整改后重新查重`
+  }
+  if (formPlagiarismTone.value === 'warning') {
+    return `超过 ${PLAGIARISM_THRESHOLDS.warn}%，请确认是否在学校允许范围内`
+  }
   return ''
 })
 

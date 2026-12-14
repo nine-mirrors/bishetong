@@ -7,6 +7,7 @@ import { HttpError } from '../utils/httpError.js'
 import { getPagination } from '../utils/pagination.js'
 import { notify, writeLog } from '../services/notification.service.js'
 import { buildDefaultMilestones } from '../services/project.service.js'
+import { applicationScope } from '../domain/scope.js'
 
 const router = Router()
 
@@ -19,12 +20,7 @@ router.get(
     const { status = '' } = req.query
     const { page, pageSize, skip, take } = getPagination(req.query)
 
-    const scope =
-      req.user.role === 'STUDENT'
-        ? { studentId: req.user.id }
-        : req.user.role === 'ADVISOR'
-          ? { topic: { advisorId: req.user.id } }
-          : {}
+    const scope = applicationScope(req.user)
 
     const where = { ...scope, ...(status ? { status } : {}) }
 

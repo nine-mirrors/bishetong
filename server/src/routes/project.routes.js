@@ -8,7 +8,9 @@ import { asyncHandler } from '../middlewares/asyncHandler.js'
 import { authenticate, requireRole } from '../middlewares/auth.js'
 import { HttpError } from '../utils/httpError.js'
 import { getPagination, getOptionalPagination } from '../utils/pagination.js'
-import { PHASE_ORDER } from '../services/project.service.js'
+import { PHASE_ORDER, ARCHIVED_PHASE, ARCHIVE_SOURCE_PHASE } from '../domain/project.js'
+import { computeFinalScore, gradeLevel } from '../domain/grading.js'
+import { projectScope } from '../domain/scope.js'
 import { computeRisk } from '../services/risk.service.js'
 import { computeCompliance } from '../services/compliance.service.js'
 import { buildArchiveHtml } from '../services/archive.service.js'
@@ -46,19 +48,9 @@ function assertProjectAccess(user, project) {
   if (!allowed) throw new HttpError(403, '无权访问该项目')
 }
 
-/** 成绩权重与等级 */
-const GRADE_WEIGHTS = { advisor: 0.3, reviewer: 0.3, defense: 0.4 }
-
+/** 归档件摘要 */
 function sha256(text) {
   return createHash('sha256').update(String(text), 'utf8').digest('hex')
-}
-
-function gradeLevel(score) {
-  if (score >= 90) return '优秀'
-  if (score >= 80) return '良好'
-  if (score >= 70) return '中等'
-  if (score >= 60) return '及格'
-  return '不及格'
 }
 
 function parseScore(value, label) {
@@ -101,12 +93,7 @@ router.get(
     const { phase = '', status = '', keyword = '' } = req.query
     const { page, pageSize, skip, take } = getPagination(req.query)
 
-    const scope =
-      req.user.role === 'STUDENT'
-        ? { studentId: req.user.id }
-        : req.user.role === 'ADVISOR'
-          ? { advisorId: req.user.id }
-          : {}
+    const scope = projectScope(req.user)
 
     const keywordFilter = keyword
       ? {
@@ -196,7 +183,7 @@ router.patch(
     const { phase } = req.body || {}
     if (!PHASE_ORDER.includes(phase)) throw new HttpError(400, '非法的项目阶段')
     // 归档必须由归档接口生成归档件后写入，阶段推进不能直接把项目置为已归档
-    if (phase === 'ARCHIVED') {
+    if (phase === ARCHIVED_PHASE) {
       throw new HttpError(409, '归档需通过归档接口完成，阶段推进不能直接归档')
     }
 
@@ -212,10 +199,7 @@ router.patch(
 
     const updated = await prisma.project.update({
       where: { id: project.id },
-      data: {
-        currentPhase: phase,
-        ...(phase === 'ARCHIVED' ? { status: 'COMPLETED' } : {}),
-      },
+      data: { currentPhase: phase },
     })
 
     res.json(updated)
@@ -664,13 +648,7 @@ router.put(
 
     const complete = advisorScore !== null && reviewerScore !== null && defenseScore !== null
     const finalScore = complete
-      ? Number(
-          (
-            advisorScore * GRADE_WEIGHTS.advisor +
-            reviewerScore * GRADE_WEIGHTS.reviewer +
-            defenseScore * GRADE_WEIGHTS.defense
-          ).toFixed(1),
-        )
+      ? computeFinalScore({ advisorScore, reviewerScore, defenseScore })
       : null
 
     const data = {
@@ -929,12 +907,10 @@ router.post(
     if (!project) throw new HttpError(404, '项目不存在')
     if (project.archive) throw new HttpError(409, '项目已归档')
     // ARCHIVED 是阶段链末端，只允许从上一阶段（答辩）归档，避免跨阶段直写
-    const archiveIndex = PHASE_ORDER.indexOf('ARCHIVED')
-    const expectedPhase = PHASE_ORDER[archiveIndex - 1]
-    if (project.currentPhase !== expectedPhase) {
+    if (project.currentPhase !== ARCHIVE_SOURCE_PHASE) {
       throw new HttpError(
         409,
-        `项目当前阶段为 ${project.currentPhase}，需完成 ${expectedPhase} 阶段后才能归档`,
+        `项目当前阶段为 ${project.currentPhase}，需完成 ${ARCHIVE_SOURCE_PHASE} 阶段后才能归档`,
       )
     }
 
@@ -971,7 +947,7 @@ router.post(
 
       await tx.project.update({
         where: { id: project.id },
-        data: { currentPhase: 'ARCHIVED', status: 'COMPLETED' },
+        data: { currentPhase: ARCHIVED_PHASE, status: 'COMPLETED' },
       })
 
       await notify(tx, {
