@@ -1,0 +1,6340 @@
+From bd9a9ed4f80a33e2224fa50e5b3d9a6db24f25db Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:25:32 +0800
+Subject: [PATCH 08/11] =?UTF-8?q?refactor(ui):=20=E6=8C=89=E8=81=8C?=
+ =?UTF-8?q?=E8=B4=A3=E6=8B=86=E5=88=86=E8=B6=85=E8=BF=87=20600=20=E8=A1=8C?=
+ =?UTF-8?q?=E7=9A=84=20Vue=20=E7=BB=84=E4=BB=B6?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- MainLayout 1229 → 92 行，拆出 AppSidebar / AppTopbar，样式集中到 layout.css
+- LoginView 862 → 138 行，拆出 LoginBrandPanel / RegisterDialog，样式集中到 login.css
+- DashboardView 759 → 545 行，拆出 KpiGrid / HighRiskProjects
+- TopicListView 711 → 574 行，发布弹窗拆为 TopicCreateDialog
+- GradePanel 697 → 506 行，成绩录入弹窗拆为 GradeEntryDialog
+- ProjectDetailView 664 → 525 行，顶部概览拆为 ProjectHero
+- CustomCursor 629 → 354 行，交互行为下沉 useCustomCursor 组合式函数
+- 所有 src 下 .vue 已无超过 600 行的文件，模板与交互行为保持不变
+---
+ src/app/layouts/AppSidebar.vue                |  216 ++++
+ src/app/layouts/AppTopbar.vue                 |  131 ++
+ src/app/layouts/MainLayout.vue                | 1151 +----------------
+ src/app/layouts/layout.css                    |  841 ++++++++++++
+ src/features/auth/LoginBrandPanel.vue         |   65 +
+ src/features/auth/LoginView.vue               |  736 +----------
+ src/features/auth/RegisterDialog.vue          |   88 ++
+ src/features/auth/login.css                   |  604 +++++++++
+ src/features/dashboard/DashboardView.vue      |  222 +---
+ .../dashboard/components/HighRiskProjects.vue |  164 +++
+ src/features/dashboard/components/KpiGrid.vue |   92 ++
+ src/features/project/ProjectDetailView.vue    |  161 +--
+ .../project/components/GradeEntryDialog.vue   |  258 ++++
+ .../project/components/GradePanel.vue         |  201 +--
+ .../project/components/ProjectHero.vue        |  162 +++
+ src/features/topic/TopicListView.vue          |   99 +-
+ .../topic/components/TopicCreateDialog.vue    |  128 ++
+ src/shared/components/CustomCursor.vue        |  279 +---
+ src/shared/composables/useCustomCursor.js     |  286 ++++
+ 19 files changed, 3079 insertions(+), 2805 deletions(-)
+ create mode 100644 src/app/layouts/AppSidebar.vue
+ create mode 100644 src/app/layouts/AppTopbar.vue
+ create mode 100644 src/app/layouts/layout.css
+ create mode 100644 src/features/auth/LoginBrandPanel.vue
+ create mode 100644 src/features/auth/RegisterDialog.vue
+ create mode 100644 src/features/auth/login.css
+ create mode 100644 src/features/dashboard/components/HighRiskProjects.vue
+ create mode 100644 src/features/dashboard/components/KpiGrid.vue
+ create mode 100644 src/features/project/components/GradeEntryDialog.vue
+ create mode 100644 src/features/project/components/ProjectHero.vue
+ create mode 100644 src/features/topic/components/TopicCreateDialog.vue
+ create mode 100644 src/shared/composables/useCustomCursor.js
+
+diff --git a/src/app/layouts/AppSidebar.vue b/src/app/layouts/AppSidebar.vue
+new file mode 100644
+index 0000000..7867a09
+--- /dev/null
++++ b/src/app/layouts/AppSidebar.vue
+@@ -0,0 +1,216 @@
++<script setup>
++// ── 应用外壳 · 侧边栏导航 ──
++import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
++import { useRoute, useRouter } from 'vue-router'
++import { ElMessageBox } from 'element-plus'
++import {
++  Bell,
++  Close,
++  Collection,
++  DataAnalysis,
++  Document,
++  Expand,
++  House,
++  Key,
++  SwitchButton,
++  Tickets,
++  Trophy,
++  User,
++  UserFilled,
++  View,
++} from '@element-plus/icons-vue'
++import { useAuthStore } from '@/stores/auth.js'
++import { useNotificationStore } from '@/stores/notification.js'
++import { ROLE } from '@/shared/types/dict.js'
++import PasswordDialog from '@/features/auth/PasswordDialog.vue'
++
++const route = useRoute()
++const router = useRouter()
++const auth = useAuthStore()
++const notifications = useNotificationStore()
++
++const roleMeta = computed(() => ROLE[auth.role] || { label: '未登录', elType: 'info' })
++const initials = computed(() => (auth.user?.name || '未登录').slice(0, 1))
++
++const navSections = computed(() => {
++  const workflow = [
++    { name: 'Topics', label: '课题中心', icon: House },
++    { name: 'Projects', label: auth.canManage ? '学生项目' : '我的项目', icon: Collection },
++    { name: 'Applications', label: auth.canManage ? '申请审核' : '我的申请', icon: Document },
++    { name: 'Notifications', label: '通知中心', icon: Bell },
++    { name: 'Profile', label: '个人中心', icon: UserFilled },
++  ]
++  if (auth.canManage) {
++    workflow.push({ name: 'Dashboard', label: '数据看板', icon: DataAnalysis })
++  }
++  if (auth.isAdvisor) {
++    workflow.push({ name: 'MyBlindReviews', label: '盲审评阅', icon: View })
++  }
++  if (auth.isAdmin) {
++    workflow.push({ name: 'AdminBlindReviews', label: '盲审抽检', icon: View })
++  }
++  workflow.push({ name: 'ExcellentHall', label: '优秀论文', icon: Trophy })
++
++  const sections = [{ label: 'WORKFLOW', items: workflow }]
++  if (auth.isAdmin) {
++    sections.push({
++      label: 'ADMIN',
++      items: [
++        { name: 'AdminUsers', label: '用户管理', icon: User },
++        { name: 'AdminLogs', label: '审计日志', icon: Tickets },
++        { name: 'AdminExcellent', label: '论文评选', icon: Trophy },
++      ],
++    })
++  }
++  return sections
++})
++
++function isActive(name) {
++  if (name === 'Projects') return route.name === 'Projects' || route.name === 'ProjectDetail'
++  return route.name === name
++}
++
++const navOpen = ref(false)
++const passwordVisible = ref(false)
++
++function handleShortcut(event) {
++  if (event.key === 'Escape' && navOpen.value) {
++    navOpen.value = false
++  }
++}
++
++watch(navOpen, (open) => {
++  document.body.style.overflow = open ? 'hidden' : ''
++})
++
++watch(
++  () => route.fullPath,
++  () => {
++    navOpen.value = false
++  },
++)
++
++onMounted(() => {
++  window.addEventListener('keydown', handleShortcut)
++})
++
++onUnmounted(() => {
++  document.body.style.overflow = ''
++  window.removeEventListener('keydown', handleShortcut)
++})
++
++async function handleLogout() {
++  try {
++    await ElMessageBox.confirm('确定退出当前账号吗？', '退出登录', { type: 'warning' })
++  } catch {
++    return
++  }
++  notifications.reset()
++  auth.logout()
++  router.replace({ name: 'Login' })
++}
++</script>
++
++<template>
++  <aside class="sidebar">
++    <div class="brand">
++      <button
++        type="button"
++        class="nav-toggle"
++        aria-label="打开导航菜单"
++        :aria-expanded="navOpen"
++        aria-controls="sidebar-drawer"
++        @click="navOpen = true"
++      >
++        <el-icon><Expand /></el-icon>
++      </button>
++      <span class="brand-mark">T</span>
++      <div class="brand-copy">
++        <strong>毕设通</strong>
++        <span>THESIS OS</span>
++      </div>
++    </div>
++
++    <div id="sidebar-drawer" class="drawer" :class="{ 'is-open': navOpen }">
++      <div class="drawer-head">
++        <span class="drawer-title">导航</span>
++        <button
++          type="button"
++          class="drawer-close"
++          aria-label="关闭导航菜单"
++          @click="navOpen = false"
++        >
++          <el-icon><Close /></el-icon>
++        </button>
++      </div>
++
++      <nav class="nav" aria-label="主导航">
++        <template v-for="section in navSections" :key="section.label">
++          <p class="nav-label">{{ section.label }}</p>
++          <button
++            v-for="item in section.items"
++            :key="item.name"
++            type="button"
++            class="nav-item"
++            :class="{ active: isActive(item.name) }"
++            :aria-current="isActive(item.name) ? 'page' : undefined"
++            @click="router.push({ name: item.name })"
++          >
++            <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
++            <span class="nav-text">{{ item.label }}</span>
++          </button>
++        </template>
++      </nav>
++
++      <div class="sidebar-note">
++        <div class="note-status">
++          <span class="status-dot" />
++          <span>SYSTEM ONLINE</span>
++        </div>
++        <span class="note-label">CURRENT TERM</span>
++        <p class="note-title">2027 届毕业设计</p>
++        <p class="note-desc">选题 · 开题 · 中期 · 答辩 · 归档</p>
++      </div>
++
++      <div class="sidebar-foot">
++        <div class="user-block">
++          <button
++            type="button"
++            class="user-profile-link"
++            title="进入个人中心"
++            aria-label="进入个人中心"
++            @click="router.push({ name: 'Profile' })"
++          >
++            <span class="avatar">{{ initials }}</span>
++            <span class="user-meta">
++              <strong>{{ auth.user?.name || '未登录' }}</strong>
++              <span>{{ roleMeta.label }}</span>
++            </span>
++          </button>
++          <button
++            type="button"
++            class="logout"
++            title="修改密码"
++            aria-label="修改密码"
++            @click="passwordVisible = true"
++          >
++            <el-icon><Key /></el-icon>
++          </button>
++          <button
++            type="button"
++            class="logout"
++            title="退出登录"
++            aria-label="退出登录"
++            @click="handleLogout"
++          >
++            <el-icon><SwitchButton /></el-icon>
++          </button>
++        </div>
++      </div>
++    </div>
++
++    <PasswordDialog v-model="passwordVisible" />
++  </aside>
++
++  <div v-if="navOpen" class="nav-scrim" aria-hidden="true" @click="navOpen = false" />
++</template>
+diff --git a/src/app/layouts/AppTopbar.vue b/src/app/layouts/AppTopbar.vue
+new file mode 100644
+index 0000000..3f98505
+--- /dev/null
++++ b/src/app/layouts/AppTopbar.vue
+@@ -0,0 +1,131 @@
++<script setup>
++// ── 应用外壳 · 顶栏（面包屑 / 搜索 / 通知 / 角色） ──
++import { computed, onMounted, onUnmounted, ref } from 'vue'
++import { useRoute, useRouter } from 'vue-router'
++import { Bell, Search } from '@element-plus/icons-vue'
++import { useAuthStore } from '@/stores/auth.js'
++import { useNotificationStore } from '@/stores/notification.js'
++import { ROLE } from '@/shared/types/dict.js'
++import { titleFor } from '@/app/pageTitles.js'
++import { formatDateTime } from '@/shared/utils/format.js'
++import GlobalSearch from '@/features/search/GlobalSearch.vue'
++
++const route = useRoute()
++const router = useRouter()
++const auth = useAuthStore()
++const notifications = useNotificationStore()
++
++const roleMeta = computed(() => ROLE[auth.role] || { label: '未登录', elType: 'info' })
++const currentTitle = computed(() => titleFor(route.name))
++
++const now = new Date()
++const pad = (value) => String(value).padStart(2, '0')
++const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
++const today = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} · ${weekdays[now.getDay()]}`
++
++const searchVisible = ref(false)
++
++function handleShortcut(event) {
++  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
++    event.preventDefault()
++    searchVisible.value = true
++  }
++}
++
++onMounted(() => {
++  window.addEventListener('keydown', handleShortcut)
++})
++
++onUnmounted(() => {
++  window.removeEventListener('keydown', handleShortcut)
++})
++
++function handleNotificationClick(item) {
++  notifications.markRead(item.id)
++}
++</script>
++
++<template>
++  <header class="topbar">
++    <div class="crumb">
++      <span class="crumb-root">工作台</span>
++      <span class="crumb-sep">/</span>
++      <strong class="crumb-current">{{ currentTitle }}</strong>
++    </div>
++
++    <div class="topbar-right">
++      <button
++        type="button"
++        class="search-trigger"
++        aria-label="全局搜索"
++        @click="searchVisible = true"
++      >
++        <el-icon><Search /></el-icon>
++        <span>搜索</span>
++        <kbd class="search-kbd">Ctrl K</kbd>
++      </button>
++
++      <span class="topbar-date num">{{ today }}</span>
++
++      <el-popover placement="bottom-end" :width="360" trigger="click">
++        <template #reference>
++          <button type="button" class="icon-btn" aria-label="通知" aria-haspopup="dialog">
++            <el-icon><Bell /></el-icon>
++            <span v-if="notifications.unreadCount" class="unread-dot" />
++          </button>
++        </template>
++
++        <div class="notice">
++          <div class="notice-head">
++            <div>
++              <p class="notice-title">通知</p>
++              <p class="notice-sub num">{{ notifications.unreadCount }} UNREAD</p>
++            </div>
++            <el-button
++              link
++              type="primary"
++              size="small"
++              :disabled="notifications.unreadCount === 0"
++              @click="notifications.markAllRead()"
++            >
++              全部已读
++            </el-button>
++          </div>
++
++          <div v-if="notifications.items.length === 0" class="notice-empty">暂无通知</div>
++          <ul v-else class="notice-list">
++            <li
++              v-for="item in notifications.recent"
++              :key="item.id"
++              class="notice-item"
++              :class="{ unread: !item.isRead }"
++            >
++              <button type="button" class="notice-hit" @click="handleNotificationClick(item)">
++                <span class="notice-item-head">
++                  <span class="notice-item-title">{{ item.title }}</span>
++                  <span class="notice-time num">{{ formatDateTime(item.createdAt) }}</span>
++                </span>
++                <span class="notice-content">{{ item.content }}</span>
++              </button>
++            </li>
++          </ul>
++
++          <div class="notice-foot">
++            <el-button
++              link
++              type="primary"
++              size="small"
++              @click="router.push({ name: 'Notifications' })"
++            >
++              查看全部通知 →
++            </el-button>
++          </div>
++        </div>
++      </el-popover>
++
++      <span class="role-pill">{{ roleMeta.label }}</span>
++    </div>
++
++    <GlobalSearch v-model="searchVisible" />
++  </header>
++</template>
+diff --git a/src/app/layouts/MainLayout.vue b/src/app/layouts/MainLayout.vue
+index 7786fa8..072acf7 100644
+--- a/src/app/layouts/MainLayout.vue
++++ b/src/app/layouts/MainLayout.vue
+@@ -1,92 +1,18 @@
+ <script setup>
+-// ── 应用外壳：侧边栏导航 + 顶栏 + 通知中心 ──
+-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
+-import { ElMessageBox } from 'element-plus'
+-import {
+-  Bell,
+-  Close,
+-  Collection,
+-  DataAnalysis,
+-  Document,
+-  Expand,
+-  House,
+-  Key,
+-  Search,
+-  SwitchButton,
+-  Tickets,
+-  Trophy,
+-  User,
+-  UserFilled,
+-  View,
+-} from '@element-plus/icons-vue'
+-import { useAuthStore } from '@/stores/auth.js'
++// ── 应用外壳：侧边栏导航 + 顶栏 + 通知轮询 ──
++import { onMounted, onUnmounted, ref } from 'vue'
+ import { useNotificationStore } from '@/stores/notification.js'
+-import { ROLE } from '@/shared/types/dict.js'
+-import { titleFor } from '@/app/pageTitles.js'
+-import { formatDateTime } from '@/shared/utils/format.js'
+-import GlobalSearch from '@/features/search/GlobalSearch.vue'
+-import PasswordDialog from '@/features/auth/PasswordDialog.vue'
+ import ParticleField from '@/shared/components/ParticleField.vue'
+ import AiCopilot from '@/shared/components/AiCopilot.vue'
++import AppSidebar from './AppSidebar.vue'
++import AppTopbar from './AppTopbar.vue'
++import './layout.css'
+ 
+-const route = useRoute()
+-const router = useRouter()
+-const auth = useAuthStore()
+ const notifications = useNotificationStore()
+ 
+-const roleMeta = computed(() => ROLE[auth.role] || { label: '未登录', elType: 'info' })
+-const initials = computed(() => (auth.user?.name || '未登录').slice(0, 1))
+-
+-const navSections = computed(() => {
+-  const workflow = [
+-    { name: 'Topics', label: '课题中心', icon: House },
+-    { name: 'Projects', label: auth.canManage ? '学生项目' : '我的项目', icon: Collection },
+-    { name: 'Applications', label: auth.canManage ? '申请审核' : '我的申请', icon: Document },
+-    { name: 'Notifications', label: '通知中心', icon: Bell },
+-    { name: 'Profile', label: '个人中心', icon: UserFilled },
+-  ]
+-  if (auth.canManage) {
+-    workflow.push({ name: 'Dashboard', label: '数据看板', icon: DataAnalysis })
+-  }
+-  if (auth.isAdvisor) {
+-    workflow.push({ name: 'MyBlindReviews', label: '盲审评阅', icon: View })
+-  }
+-  if (auth.isAdmin) {
+-    workflow.push({ name: 'AdminBlindReviews', label: '盲审抽检', icon: View })
+-  }
+-  workflow.push({ name: 'ExcellentHall', label: '优秀论文', icon: Trophy })
+-
+-  const sections = [{ label: 'WORKFLOW', items: workflow }]
+-  if (auth.isAdmin) {
+-    sections.push({
+-      label: 'ADMIN',
+-      items: [
+-        { name: 'AdminUsers', label: '用户管理', icon: User },
+-        { name: 'AdminLogs', label: '审计日志', icon: Tickets },
+-        { name: 'AdminExcellent', label: '论文评选', icon: Trophy },
+-      ],
+-    })
+-  }
+-  return sections
+-})
+-
+-const currentTitle = computed(() => titleFor(route.name))
+-
+-const now = new Date()
+-const pad = (value) => String(value).padStart(2, '0')
+-const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+-const today = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())} · ${weekdays[now.getDay()]}`
+-
+-function isActive(name) {
+-  if (name === 'Projects') return route.name === 'Projects' || route.name === 'ProjectDetail'
+-  return route.name === name
+-}
+-
+ let timer = null
+ let glowFrame = 0
+ const workspaceRef = ref(null)
+-const navOpen = ref(false)
+ 
+ function handleAmbientMove(event) {
+   if (glowFrame) return
+@@ -100,19 +26,6 @@ function handleAmbientMove(event) {
+   })
+ }
+ 
+-const searchVisible = ref(false)
+-const passwordVisible = ref(false)
+-
+-function handleShortcut(event) {
+-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+-    event.preventDefault()
+-    searchVisible.value = true
+-  }
+-  if (event.key === 'Escape' && navOpen.value) {
+-    navOpen.value = false
+-  }
+-}
+-
+ function startPolling() {
+   stopPolling()
+   timer = setInterval(() => {
+@@ -136,234 +49,29 @@ function handleVisibilityChange() {
+   startPolling()
+ }
+ 
+-watch(navOpen, (open) => {
+-  document.body.style.overflow = open ? 'hidden' : ''
+-})
+-
+-watch(
+-  () => route.fullPath,
+-  () => {
+-    navOpen.value = false
+-  },
+-)
+-
+ onMounted(async () => {
+   await notifications.load()
+   startPolling()
+   document.addEventListener('visibilitychange', handleVisibilityChange)
+-  window.addEventListener('keydown', handleShortcut)
+ })
+ 
+ onUnmounted(() => {
+   stopPolling()
+   cancelAnimationFrame(glowFrame)
+-  document.body.style.overflow = ''
+   document.removeEventListener('visibilitychange', handleVisibilityChange)
+-  window.removeEventListener('keydown', handleShortcut)
+ })
+-
+-async function handleLogout() {
+-  try {
+-    await ElMessageBox.confirm('确定退出当前账号吗？', '退出登录', { type: 'warning' })
+-  } catch {
+-    return
+-  }
+-  notifications.reset()
+-  auth.logout()
+-  router.replace({ name: 'Login' })
+-}
+-
+-function handleNotificationClick(item) {
+-  notifications.markRead(item.id)
+-}
+ </script>
+ 
+ <template>
+   <div class="shell">
+     <a class="skip-link" href="#main-content">跳到主要内容</a>
+-    <aside class="sidebar">
+-      <div class="brand">
+-        <button
+-          type="button"
+-          class="nav-toggle"
+-          aria-label="打开导航菜单"
+-          :aria-expanded="navOpen"
+-          aria-controls="sidebar-drawer"
+-          @click="navOpen = true"
+-        >
+-          <el-icon><Expand /></el-icon>
+-        </button>
+-        <span class="brand-mark">T</span>
+-        <div class="brand-copy">
+-          <strong>毕设通</strong>
+-          <span>THESIS OS</span>
+-        </div>
+-      </div>
+-
+-      <div id="sidebar-drawer" class="drawer" :class="{ 'is-open': navOpen }">
+-        <div class="drawer-head">
+-          <span class="drawer-title">导航</span>
+-          <button
+-            type="button"
+-            class="drawer-close"
+-            aria-label="关闭导航菜单"
+-            @click="navOpen = false"
+-          >
+-            <el-icon><Close /></el-icon>
+-          </button>
+-        </div>
+-
+-        <nav class="nav" aria-label="主导航">
+-          <template v-for="section in navSections" :key="section.label">
+-            <p class="nav-label">{{ section.label }}</p>
+-            <button
+-              v-for="item in section.items"
+-              :key="item.name"
+-              type="button"
+-              class="nav-item"
+-              :class="{ active: isActive(item.name) }"
+-              :aria-current="isActive(item.name) ? 'page' : undefined"
+-              @click="router.push({ name: item.name })"
+-            >
+-              <el-icon class="nav-icon"><component :is="item.icon" /></el-icon>
+-              <span class="nav-text">{{ item.label }}</span>
+-            </button>
+-          </template>
+-        </nav>
+-
+-        <div class="sidebar-note">
+-          <div class="note-status">
+-            <span class="status-dot" />
+-            <span>SYSTEM ONLINE</span>
+-          </div>
+-          <span class="note-label">CURRENT TERM</span>
+-          <p class="note-title">2027 届毕业设计</p>
+-          <p class="note-desc">选题 · 开题 · 中期 · 答辩 · 归档</p>
+-        </div>
+-
+-        <div class="sidebar-foot">
+-          <div class="user-block">
+-            <button
+-              type="button"
+-              class="user-profile-link"
+-              title="进入个人中心"
+-              aria-label="进入个人中心"
+-              @click="router.push({ name: 'Profile' })"
+-            >
+-              <span class="avatar">{{ initials }}</span>
+-              <span class="user-meta">
+-                <strong>{{ auth.user?.name || '未登录' }}</strong>
+-                <span>{{ roleMeta.label }}</span>
+-              </span>
+-            </button>
+-            <button
+-              type="button"
+-              class="logout"
+-              title="修改密码"
+-              aria-label="修改密码"
+-              @click="passwordVisible = true"
+-            >
+-              <el-icon><Key /></el-icon>
+-            </button>
+-            <button
+-              type="button"
+-              class="logout"
+-              title="退出登录"
+-              aria-label="退出登录"
+-              @click="handleLogout"
+-            >
+-              <el-icon><SwitchButton /></el-icon>
+-            </button>
+-          </div>
+-        </div>
+-      </div>
+-    </aside>
+-
+-    <div v-if="navOpen" class="nav-scrim" aria-hidden="true" @click="navOpen = false" />
++    <AppSidebar />
+ 
+     <div ref="workspaceRef" class="workspace" @mousemove="handleAmbientMove">
+       <ParticleField class="ambient-field" variant="light" :density="0.00005" :interactive="true" />
+       <span class="ambient-scan" aria-hidden="true" />
+-      <header class="topbar">
+-        <div class="crumb">
+-          <span class="crumb-root">工作台</span>
+-          <span class="crumb-sep">/</span>
+-          <strong class="crumb-current">{{ currentTitle }}</strong>
+-        </div>
+-
+-        <div class="topbar-right">
+-          <button
+-            type="button"
+-            class="search-trigger"
+-            aria-label="全局搜索"
+-            @click="searchVisible = true"
+-          >
+-            <el-icon><Search /></el-icon>
+-            <span>搜索</span>
+-            <kbd class="search-kbd">Ctrl K</kbd>
+-          </button>
+-
+-          <span class="topbar-date num">{{ today }}</span>
+ 
+-          <el-popover placement="bottom-end" :width="360" trigger="click">
+-            <template #reference>
+-              <button type="button" class="icon-btn" aria-label="通知" aria-haspopup="dialog">
+-                <el-icon><Bell /></el-icon>
+-                <span v-if="notifications.unreadCount" class="unread-dot" />
+-              </button>
+-            </template>
+-
+-            <div class="notice">
+-              <div class="notice-head">
+-                <div>
+-                  <p class="notice-title">通知</p>
+-                  <p class="notice-sub num">{{ notifications.unreadCount }} UNREAD</p>
+-                </div>
+-                <el-button
+-                  link
+-                  type="primary"
+-                  size="small"
+-                  :disabled="notifications.unreadCount === 0"
+-                  @click="notifications.markAllRead()"
+-                >
+-                  全部已读
+-                </el-button>
+-              </div>
+-
+-              <div v-if="notifications.items.length === 0" class="notice-empty">暂无通知</div>
+-              <ul v-else class="notice-list">
+-                <li
+-                  v-for="item in notifications.recent"
+-                  :key="item.id"
+-                  class="notice-item"
+-                  :class="{ unread: !item.isRead }"
+-                >
+-                  <button type="button" class="notice-hit" @click="handleNotificationClick(item)">
+-                    <span class="notice-item-head">
+-                      <span class="notice-item-title">{{ item.title }}</span>
+-                      <span class="notice-time num">{{ formatDateTime(item.createdAt) }}</span>
+-                    </span>
+-                    <span class="notice-content">{{ item.content }}</span>
+-                  </button>
+-                </li>
+-              </ul>
+-
+-              <div class="notice-foot">
+-                <el-button
+-                  link
+-                  type="primary"
+-                  size="small"
+-                  @click="router.push({ name: 'Notifications' })"
+-                >
+-                  查看全部通知 →
+-                </el-button>
+-              </div>
+-            </div>
+-          </el-popover>
+-
+-          <span class="role-pill">{{ roleMeta.label }}</span>
+-        </div>
+-      </header>
++      <AppTopbar />
+ 
+       <main id="main-content" class="content" tabindex="-1">
+         <router-view v-slot="{ Component, route: currentRoute }">
+@@ -379,851 +87,6 @@ function handleNotificationClick(item) {
+       </footer>
+     </div>
+ 
+-    <GlobalSearch v-model="searchVisible" />
+-    <PasswordDialog v-model="passwordVisible" />
+     <AiCopilot />
+   </div>
+ </template>
+-
+-<style scoped>
+-.shell {
+-  min-height: 100vh;
+-}
+-
+-.sidebar {
+-  position: fixed;
+-  inset: 0 auto 0 0;
+-  width: 248px;
+-  display: flex;
+-  flex-direction: column;
+-  padding: 22px 16px 16px;
+-  background: var(--ink-900);
+-  color: #e8efeb;
+-  z-index: 20;
+-}
+-
+-.brand {
+-  display: flex;
+-  align-items: center;
+-  gap: 12px;
+-  padding: 0 8px 22px;
+-  border-bottom: 1px solid rgba(232, 239, 235, 0.1);
+-}
+-
+-.brand-mark {
+-  width: 34px;
+-  height: 34px;
+-  display: grid;
+-  place-items: center;
+-  border: 1px solid var(--jade-300);
+-  color: var(--jade-300);
+-  font-family: var(--font-mono);
+-  font-size: 16px;
+-  font-weight: 600;
+-  border-radius: 3px;
+-}
+-
+-.brand-copy {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 2px;
+-  line-height: 1.2;
+-}
+-
+-.brand-copy strong {
+-  font-size: 15px;
+-  letter-spacing: 0.08em;
+-}
+-
+-.brand-copy span {
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.24em;
+-  color: rgba(232, 239, 235, 0.45);
+-}
+-
+-.nav {
+-  flex: 1;
+-  min-height: 0;
+-  margin-top: 24px;
+-  display: flex;
+-  flex-direction: column;
+-  gap: 4px;
+-  overflow-y: auto;
+-}
+-
+-/* 桌面端：抽屉容器不参与布局，子元素直接作为侧栏内容 */
+-.drawer {
+-  display: contents;
+-}
+-
+-.nav-toggle,
+-.drawer-head {
+-  display: none;
+-}
+-
+-.nav-label {
+-  margin: 0 0 8px 10px;
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.22em;
+-  color: rgba(232, 239, 235, 0.35);
+-}
+-
+-.nav-label:not(:first-child) {
+-  margin-top: 18px;
+-  padding-top: 14px;
+-  border-top: 1px solid rgba(232, 239, 235, 0.07);
+-}
+-
+-.nav-item {
+-  position: relative;
+-  display: flex;
+-  align-items: center;
+-  gap: 10px;
+-  width: 100%;
+-  padding: 10px 12px;
+-  border: none;
+-  border-radius: 4px;
+-  background: transparent;
+-  color: rgba(232, 239, 235, 0.68);
+-  font-family: var(--font-sans);
+-  font-size: 13.5px;
+-  letter-spacing: 0.02em;
+-  cursor: pointer;
+-  transition:
+-    background 0.18s ease,
+-    color 0.18s ease;
+-}
+-
+-.nav-item:hover {
+-  background: rgba(232, 239, 235, 0.06);
+-  color: #fff;
+-}
+-
+-.nav-item.active {
+-  background: rgba(123, 211, 182, 0.12);
+-  color: #fff;
+-}
+-
+-.nav-item.active::before {
+-  content: '';
+-  position: absolute;
+-  left: 0;
+-  top: 8px;
+-  bottom: 8px;
+-  width: 2px;
+-  background: var(--jade-300);
+-  border-radius: 2px;
+-}
+-
+-.nav-icon {
+-  font-size: 16px;
+-  color: inherit;
+-  transition: transform 0.18s ease;
+-}
+-
+-.nav-item:hover .nav-icon {
+-  transform: translateX(2px);
+-}
+-
+-.nav-text {
+-  flex: 1;
+-  text-align: left;
+-}
+-
+-.sidebar-note {
+-  position: relative;
+-  z-index: 1;
+-  margin-top: auto;
+-  margin-bottom: 14px;
+-  padding: 14px;
+-  border: 1px solid rgba(232, 239, 235, 0.1);
+-  border-radius: 4px;
+-  background: rgba(232, 239, 235, 0.03);
+-}
+-
+-.note-status {
+-  display: flex;
+-  align-items: center;
+-  gap: 6px;
+-  margin-bottom: 10px;
+-  padding-bottom: 10px;
+-  border-bottom: 1px solid rgba(232, 239, 235, 0.08);
+-  font-family: var(--font-mono);
+-  font-size: 8.5px;
+-  letter-spacing: 0.16em;
+-  color: rgba(123, 211, 182, 0.75);
+-}
+-
+-.status-dot {
+-  width: 5px;
+-  height: 5px;
+-  border-radius: 50%;
+-  background: var(--jade-300);
+-  box-shadow: 0 0 0 3px rgba(123, 211, 182, 0.12);
+-  animation: status-pulse 2.6s ease-out infinite;
+-}
+-
+-@keyframes status-pulse {
+-  0% {
+-    box-shadow: 0 0 0 0 rgba(123, 211, 182, 0.38);
+-  }
+-
+-  70% {
+-    box-shadow: 0 0 0 7px rgba(123, 211, 182, 0);
+-  }
+-
+-  100% {
+-    box-shadow: 0 0 0 0 rgba(123, 211, 182, 0);
+-  }
+-}
+-
+-.note-label {
+-  font-family: var(--font-mono);
+-  font-size: 9px;
+-  letter-spacing: 0.2em;
+-  color: rgba(232, 239, 235, 0.38);
+-}
+-
+-.note-title {
+-  margin: 8px 0 4px;
+-  font-size: 13px;
+-  font-weight: 600;
+-  color: #e8efeb;
+-}
+-
+-.note-desc {
+-  margin: 0;
+-  font-size: 11px;
+-  line-height: 1.6;
+-  color: rgba(232, 239, 235, 0.45);
+-}
+-
+-.sidebar-foot {
+-  padding-top: 14px;
+-  border-top: 1px solid rgba(232, 239, 235, 0.1);
+-}
+-
+-.user-block {
+-  display: flex;
+-  align-items: center;
+-  gap: 4px;
+-}
+-
+-.user-profile-link {
+-  display: flex;
+-  align-items: center;
+-  gap: 10px;
+-  flex: 1;
+-  min-width: 0;
+-  padding: 2px 4px;
+-  border: 0;
+-  border-radius: 4px;
+-  background: transparent;
+-  color: inherit;
+-  text-align: left;
+-  cursor: pointer;
+-}
+-
+-.user-profile-link:hover .user-meta strong {
+-  color: var(--jade-200);
+-}
+-
+-.avatar {
+-  width: 32px;
+-  height: 32px;
+-  display: grid;
+-  place-items: center;
+-  border-radius: 50%;
+-  background: rgba(123, 211, 182, 0.16);
+-  color: var(--jade-300);
+-  font-size: 13px;
+-  font-weight: 600;
+-  flex-shrink: 0;
+-}
+-
+-.user-meta {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 1px;
+-  min-width: 0;
+-}
+-
+-.user-meta strong {
+-  font-size: 12.5px;
+-  font-weight: 600;
+-  color: #e8efeb;
+-  white-space: nowrap;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
+-}
+-
+-.user-meta span {
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.12em;
+-  color: rgba(232, 239, 235, 0.42);
+-}
+-
+-.logout {
+-  width: 28px;
+-  height: 28px;
+-  display: grid;
+-  place-items: center;
+-  border: 1px solid transparent;
+-  border-radius: 4px;
+-  background: transparent;
+-  color: rgba(232, 239, 235, 0.5);
+-  cursor: pointer;
+-  transition: all 0.18s ease;
+-}
+-
+-.logout:hover {
+-  border-color: rgba(232, 239, 235, 0.16);
+-  color: #fff;
+-}
+-
+-.workspace {
+-  position: relative;
+-  margin-left: 248px;
+-  min-height: 100vh;
+-  display: flex;
+-  flex-direction: column;
+-}
+-
+-.workspace::before {
+-  content: '';
+-  position: fixed;
+-  left: 248px;
+-  right: 0;
+-  top: 0;
+-  bottom: 0;
+-  z-index: 0;
+-  pointer-events: none;
+-  background: radial-gradient(
+-    560px circle at var(--mx, 62%) var(--my, 8%),
+-    rgba(14, 122, 99, 0.11),
+-    transparent 65%
+-  );
+-}
+-
+-.workspace::after {
+-  content: '';
+-  position: fixed;
+-  left: 248px;
+-  right: 0;
+-  top: -8%;
+-  height: 560px;
+-  z-index: 0;
+-  pointer-events: none;
+-  background: radial-gradient(620px 320px at 82% 0%, rgba(123, 211, 182, 0.17), transparent 70%);
+-  filter: blur(10px);
+-  animation: workspace-aurora 16s ease-in-out infinite alternate;
+-}
+-
+-@keyframes workspace-aurora {
+-  from {
+-    transform: translate3d(-2%, 0, 0) scale(1);
+-    opacity: 0.65;
+-  }
+-
+-  to {
+-    transform: translate3d(4%, 26px, 0) scale(1.08);
+-    opacity: 1;
+-  }
+-}
+-
+-.ambient-scan {
+-  position: fixed;
+-  left: 248px;
+-  right: 0;
+-  top: 60px;
+-  height: 1px;
+-  z-index: 0;
+-  pointer-events: none;
+-  background: linear-gradient(90deg, transparent, rgba(14, 122, 99, 0.38), transparent);
+-  box-shadow: 0 0 14px rgba(123, 211, 182, 0.45);
+-  opacity: 0.55;
+-  animation: ambient-scan 8s linear infinite;
+-}
+-
+-@keyframes ambient-scan {
+-  from {
+-    transform: translateX(-30%);
+-  }
+-
+-  to {
+-    transform: translateX(130%);
+-  }
+-}
+-
+-.ambient-field {
+-  position: fixed;
+-  left: 248px;
+-  right: 0;
+-  top: 0;
+-  bottom: 0;
+-  z-index: 0;
+-}
+-
+-.topbar {
+-  position: sticky;
+-  top: 0;
+-  z-index: 15;
+-  height: 60px;
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 16px;
+-  padding: 0 32px;
+-  background: rgba(245, 244, 239, 0.88);
+-  backdrop-filter: blur(10px);
+-  border-bottom: 1px solid var(--line);
+-}
+-
+-.crumb {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  font-size: 12.5px;
+-}
+-
+-.crumb-root {
+-  color: var(--text-faint);
+-}
+-
+-.crumb-sep {
+-  color: var(--line);
+-}
+-
+-.crumb-current {
+-  font-weight: 600;
+-  color: var(--text-primary);
+-}
+-
+-.topbar-right {
+-  display: flex;
+-  align-items: center;
+-  gap: 16px;
+-}
+-
+-.topbar-date {
+-  font-size: 11px;
+-  color: var(--text-secondary);
+-  letter-spacing: 0.04em;
+-}
+-
+-.search-trigger {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  height: 32px;
+-  padding: 0 10px;
+-  border: 1px solid var(--line);
+-  border-radius: 4px;
+-  background: var(--surface);
+-  color: var(--text-secondary);
+-  font-family: var(--font-sans);
+-  font-size: 12px;
+-  cursor: pointer;
+-  transition:
+-    border-color 0.18s ease,
+-    color 0.18s ease;
+-}
+-
+-.search-trigger:hover {
+-  border-color: var(--jade-600);
+-  color: var(--jade-700);
+-}
+-
+-.search-kbd {
+-  padding: 2px 5px;
+-  border: 1px solid var(--line-soft);
+-  border-radius: 3px;
+-  font-family: var(--font-mono);
+-  font-size: 8.5px;
+-  letter-spacing: 0.04em;
+-  color: var(--text-faint);
+-  background: var(--surface-soft);
+-}
+-
+-.icon-btn {
+-  position: relative;
+-  width: 32px;
+-  height: 32px;
+-  display: grid;
+-  place-items: center;
+-  border: 1px solid var(--line);
+-  border-radius: 4px;
+-  background: var(--surface);
+-  color: var(--text-regular);
+-  cursor: pointer;
+-  transition: all 0.18s ease;
+-}
+-
+-.icon-btn:hover {
+-  border-color: var(--ink-700);
+-  color: var(--ink-900);
+-}
+-
+-.unread-dot {
+-  position: absolute;
+-  top: 5px;
+-  right: 5px;
+-  width: 6px;
+-  height: 6px;
+-  border-radius: 50%;
+-  background: var(--clay-600);
+-  box-shadow: 0 0 0 2px var(--paper);
+-}
+-
+-.role-pill {
+-  padding: 4px 10px;
+-  border: 1px solid var(--line);
+-  border-radius: 999px;
+-  font-family: var(--font-mono);
+-  font-size: 10px;
+-  letter-spacing: 0.1em;
+-  color: var(--text-secondary);
+-  background: var(--surface);
+-}
+-
+-.content {
+-  position: relative;
+-  z-index: 1;
+-  flex: 1;
+-  width: 100%;
+-  max-width: 1280px;
+-  margin: 0 auto;
+-  /* 底部预留 AI 悬浮球高度，避免最后一行内容被遮挡 */
+-  padding: 28px 32px 88px;
+-}
+-
+-.content-foot {
+-  position: relative;
+-  z-index: 1;
+-  display: flex;
+-  align-items: center;
+-  gap: 12px;
+-  max-width: 1280px;
+-  width: 100%;
+-  margin: 0 auto;
+-  padding: 0 32px 28px;
+-}
+-
+-.foot-brand {
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.2em;
+-  color: var(--text-faint);
+-}
+-
+-.foot-note {
+-  font-size: 11px;
+-  color: var(--text-faint);
+-}
+-
+-.notice-head {
+-  display: flex;
+-  align-items: flex-start;
+-  justify-content: space-between;
+-  padding-bottom: 12px;
+-  border-bottom: 1px solid var(--line-soft);
+-}
+-
+-.notice-title {
+-  margin: 0;
+-  font-size: 14px;
+-  font-weight: 600;
+-}
+-
+-.notice-sub {
+-  margin: 4px 0 0;
+-  font-size: 9.5px;
+-  letter-spacing: 0.14em;
+-  color: var(--text-faint);
+-}
+-
+-.notice-empty {
+-  padding: 28px 0;
+-  text-align: center;
+-  font-size: 12px;
+-  color: var(--text-secondary);
+-}
+-
+-.notice-list {
+-  list-style: none;
+-  margin: 0;
+-  padding: 0;
+-  max-height: 340px;
+-  overflow-y: auto;
+-}
+-
+-.notice-item {
+-  padding: 0;
+-  border-bottom: 1px solid var(--line-soft);
+-  transition: background 0.16s ease;
+-}
+-
+-.notice-hit {
+-  display: block;
+-  width: 100%;
+-  padding: 12px 8px;
+-  border: 0;
+-  background: transparent;
+-  font-family: var(--font-sans);
+-  text-align: left;
+-  cursor: pointer;
+-}
+-
+-.notice-item:last-child {
+-  border-bottom: none;
+-}
+-
+-.notice-item:hover {
+-  background: var(--surface-soft);
+-}
+-
+-.notice-item.unread .notice-item-title::before {
+-  content: '';
+-  display: inline-block;
+-  width: 5px;
+-  height: 5px;
+-  border-radius: 50%;
+-  background: var(--clay-600);
+-  margin-right: 6px;
+-  vertical-align: middle;
+-}
+-
+-.notice-item-head {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 8px;
+-}
+-
+-.notice-item-title {
+-  font-size: 12px;
+-  font-weight: 600;
+-  color: var(--text-primary);
+-}
+-
+-.notice-time {
+-  font-size: 9.5px;
+-  color: var(--text-faint);
+-  white-space: nowrap;
+-}
+-
+-.notice-content {
+-  display: block;
+-  margin: 5px 0 0;
+-  font-size: 11.5px;
+-  line-height: 1.65;
+-  color: var(--text-regular);
+-}
+-
+-.notice-foot {
+-  display: flex;
+-  justify-content: center;
+-  padding-top: 10px;
+-  margin-top: 4px;
+-  border-top: 1px solid var(--line-soft);
+-}
+-
+-@media (max-width: 1024px) {
+-  .sidebar {
+-    position: sticky;
+-    top: 0;
+-    /* 必须高于 .nav-scrim(40)，否则抽屉与关闭按钮会被遮罩盖住、无法点击 */
+-    z-index: 46;
+-    display: flex;
+-    flex-direction: row;
+-    align-items: center;
+-    width: 100%;
+-    height: 56px;
+-    padding: 0 12px;
+-  }
+-
+-  .brand {
+-    flex: 1;
+-    gap: 10px;
+-    padding: 0;
+-    border-bottom: none;
+-  }
+-
+-  .brand-mark {
+-    width: 28px;
+-    height: 28px;
+-    font-size: 13px;
+-  }
+-
+-  .nav-toggle {
+-    display: grid;
+-    place-items: center;
+-    width: 40px;
+-    height: 40px;
+-    margin-right: 2px;
+-    border: 1px solid rgba(232, 239, 235, 0.16);
+-    border-radius: 4px;
+-    background: transparent;
+-    color: #e8efeb;
+-    font-size: 18px;
+-    cursor: pointer;
+-  }
+-
+-  .drawer {
+-    position: fixed;
+-    inset: 0 auto 0 0;
+-    z-index: 45;
+-    display: flex;
+-    flex-direction: column;
+-    width: 280px;
+-    max-width: 86vw;
+-    padding: 18px 14px 16px;
+-    background: var(--ink-900);
+-    overflow-y: auto;
+-    transform: translateX(-100%);
+-    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+-  }
+-
+-  .drawer.is-open {
+-    transform: none;
+-    box-shadow: var(--shadow-lg);
+-  }
+-
+-  .drawer-head {
+-    display: flex;
+-    align-items: center;
+-    justify-content: space-between;
+-    padding: 0 4px 12px;
+-    border-bottom: 1px solid rgba(232, 239, 235, 0.1);
+-  }
+-
+-  .drawer-title {
+-    font-family: var(--font-mono);
+-    font-size: 10px;
+-    letter-spacing: 0.22em;
+-    color: rgba(232, 239, 235, 0.5);
+-  }
+-
+-  .drawer-close {
+-    display: grid;
+-    place-items: center;
+-    width: 40px;
+-    height: 40px;
+-    border: 1px solid rgba(232, 239, 235, 0.14);
+-    border-radius: 4px;
+-    background: transparent;
+-    color: rgba(232, 239, 235, 0.75);
+-    cursor: pointer;
+-  }
+-
+-  .nav-scrim {
+-    position: fixed;
+-    inset: 0;
+-    z-index: 40;
+-    background: rgba(6, 13, 11, 0.5);
+-  }
+-
+-  .drawer .nav {
+-    flex-direction: column;
+-    overflow: visible;
+-    margin-top: 16px;
+-  }
+-
+-  .drawer .nav-label {
+-    display: block;
+-  }
+-
+-  .drawer .sidebar-note {
+-    display: block;
+-    margin-top: auto;
+-  }
+-
+-  .drawer .sidebar-foot {
+-    margin-top: 14px;
+-  }
+-
+-  .drawer .logout {
+-    width: 40px;
+-    height: 40px;
+-  }
+-
+-  .workspace {
+-    margin-left: 0;
+-  }
+-
+-  .workspace::before,
+-  .workspace::after {
+-    left: 0;
+-  }
+-
+-  .ambient-scan {
+-    left: 0;
+-  }
+-
+-  .ambient-field {
+-    left: 0;
+-  }
+-
+-  .topbar {
+-    top: 56px;
+-    padding: 0 16px;
+-  }
+-
+-  .content {
+-    padding: 20px 16px 88px;
+-  }
+-
+-  .topbar-date {
+-    display: none;
+-  }
+-
+-  .search-trigger span,
+-  .search-trigger .search-kbd {
+-    display: none;
+-  }
+-
+-  .search-trigger {
+-    width: 32px;
+-    padding: 0;
+-    justify-content: center;
+-  }
+-}
+-
+-@media (max-width: 640px) {
+-  .role-pill {
+-    display: none;
+-  }
+-
+-  .brand-copy span {
+-    display: none;
+-  }
+-
+-  .topbar {
+-    padding: 0 12px;
+-    gap: 8px;
+-  }
+-
+-  .topbar-right {
+-    gap: 8px;
+-  }
+-
+-  .content {
+-    /* 预留底部空间，避免 AI 助手悬浮球遮挡最后一条记录 */
+-    padding: 16px 12px 96px;
+-  }
+-
+-  .content-foot {
+-    padding: 0 12px 24px;
+-  }
+-
+-  /* 触屏下把顶栏图标可点区域补到 40px */
+-  .search-trigger,
+-  .icon-btn {
+-    width: 40px;
+-    height: 40px;
+-  }
+-}
+-</style>
+diff --git a/src/app/layouts/layout.css b/src/app/layouts/layout.css
+new file mode 100644
+index 0000000..d0a433c
+--- /dev/null
++++ b/src/app/layouts/layout.css
+@@ -0,0 +1,841 @@
++/* ── 应用外壳样式：供 MainLayout 与侧边栏/顶栏子组件共享 ── */
++.shell {
++  min-height: 100vh;
++}
++
++.sidebar {
++  position: fixed;
++  inset: 0 auto 0 0;
++  width: 248px;
++  display: flex;
++  flex-direction: column;
++  padding: 22px 16px 16px;
++  background: var(--ink-900);
++  color: #e8efeb;
++  z-index: 20;
++}
++
++.brand {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  padding: 0 8px 22px;
++  border-bottom: 1px solid rgba(232, 239, 235, 0.1);
++}
++
++.brand-mark {
++  width: 34px;
++  height: 34px;
++  display: grid;
++  place-items: center;
++  border: 1px solid var(--jade-300);
++  color: var(--jade-300);
++  font-family: var(--font-mono);
++  font-size: 16px;
++  font-weight: 600;
++  border-radius: 3px;
++}
++
++.brand-copy {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  line-height: 1.2;
++}
++
++.brand-copy strong {
++  font-size: 15px;
++  letter-spacing: 0.08em;
++}
++
++.brand-copy span {
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.24em;
++  color: rgba(232, 239, 235, 0.45);
++}
++
++.nav {
++  flex: 1;
++  min-height: 0;
++  margin-top: 24px;
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  overflow-y: auto;
++}
++
++/* 桌面端：抽屉容器不参与布局，子元素直接作为侧栏内容 */
++.drawer {
++  display: contents;
++}
++
++.nav-toggle,
++.drawer-head {
++  display: none;
++}
++
++.nav-label {
++  margin: 0 0 8px 10px;
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.22em;
++  color: rgba(232, 239, 235, 0.35);
++}
++
++.nav-label:not(:first-child) {
++  margin-top: 18px;
++  padding-top: 14px;
++  border-top: 1px solid rgba(232, 239, 235, 0.07);
++}
++
++.nav-item {
++  position: relative;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  width: 100%;
++  padding: 10px 12px;
++  border: none;
++  border-radius: 4px;
++  background: transparent;
++  color: rgba(232, 239, 235, 0.68);
++  font-family: var(--font-sans);
++  font-size: 13.5px;
++  letter-spacing: 0.02em;
++  cursor: pointer;
++  transition:
++    background 0.18s ease,
++    color 0.18s ease;
++}
++
++.nav-item:hover {
++  background: rgba(232, 239, 235, 0.06);
++  color: #fff;
++}
++
++.nav-item.active {
++  background: rgba(123, 211, 182, 0.12);
++  color: #fff;
++}
++
++.nav-item.active::before {
++  content: '';
++  position: absolute;
++  left: 0;
++  top: 8px;
++  bottom: 8px;
++  width: 2px;
++  background: var(--jade-300);
++  border-radius: 2px;
++}
++
++.nav-icon {
++  font-size: 16px;
++  color: inherit;
++  transition: transform 0.18s ease;
++}
++
++.nav-item:hover .nav-icon {
++  transform: translateX(2px);
++}
++
++.nav-text {
++  flex: 1;
++  text-align: left;
++}
++
++.sidebar-note {
++  position: relative;
++  z-index: 1;
++  margin-top: auto;
++  margin-bottom: 14px;
++  padding: 14px;
++  border: 1px solid rgba(232, 239, 235, 0.1);
++  border-radius: 4px;
++  background: rgba(232, 239, 235, 0.03);
++}
++
++.note-status {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  margin-bottom: 10px;
++  padding-bottom: 10px;
++  border-bottom: 1px solid rgba(232, 239, 235, 0.08);
++  font-family: var(--font-mono);
++  font-size: 8.5px;
++  letter-spacing: 0.16em;
++  color: rgba(123, 211, 182, 0.75);
++}
++
++.status-dot {
++  width: 5px;
++  height: 5px;
++  border-radius: 50%;
++  background: var(--jade-300);
++  box-shadow: 0 0 0 3px rgba(123, 211, 182, 0.12);
++  animation: status-pulse 2.6s ease-out infinite;
++}
++
++@keyframes status-pulse {
++  0% {
++    box-shadow: 0 0 0 0 rgba(123, 211, 182, 0.38);
++  }
++
++  70% {
++    box-shadow: 0 0 0 7px rgba(123, 211, 182, 0);
++  }
++
++  100% {
++    box-shadow: 0 0 0 0 rgba(123, 211, 182, 0);
++  }
++}
++
++.note-label {
++  font-family: var(--font-mono);
++  font-size: 9px;
++  letter-spacing: 0.2em;
++  color: rgba(232, 239, 235, 0.38);
++}
++
++.note-title {
++  margin: 8px 0 4px;
++  font-size: 13px;
++  font-weight: 600;
++  color: #e8efeb;
++}
++
++.note-desc {
++  margin: 0;
++  font-size: 11px;
++  line-height: 1.6;
++  color: rgba(232, 239, 235, 0.45);
++}
++
++.sidebar-foot {
++  padding-top: 14px;
++  border-top: 1px solid rgba(232, 239, 235, 0.1);
++}
++
++.user-block {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++}
++
++.user-profile-link {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex: 1;
++  min-width: 0;
++  padding: 2px 4px;
++  border: 0;
++  border-radius: 4px;
++  background: transparent;
++  color: inherit;
++  text-align: left;
++  cursor: pointer;
++}
++
++.user-profile-link:hover .user-meta strong {
++  color: var(--jade-200);
++}
++
++.avatar {
++  width: 32px;
++  height: 32px;
++  display: grid;
++  place-items: center;
++  border-radius: 50%;
++  background: rgba(123, 211, 182, 0.16);
++  color: var(--jade-300);
++  font-size: 13px;
++  font-weight: 600;
++  flex-shrink: 0;
++}
++
++.user-meta {
++  display: flex;
++  flex-direction: column;
++  gap: 1px;
++  min-width: 0;
++}
++
++.user-meta strong {
++  font-size: 12.5px;
++  font-weight: 600;
++  color: #e8efeb;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.user-meta span {
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.12em;
++  color: rgba(232, 239, 235, 0.42);
++}
++
++.logout {
++  width: 28px;
++  height: 28px;
++  display: grid;
++  place-items: center;
++  border: 1px solid transparent;
++  border-radius: 4px;
++  background: transparent;
++  color: rgba(232, 239, 235, 0.5);
++  cursor: pointer;
++  transition: all 0.18s ease;
++}
++
++.logout:hover {
++  border-color: rgba(232, 239, 235, 0.16);
++  color: #fff;
++}
++
++.workspace {
++  position: relative;
++  margin-left: 248px;
++  min-height: 100vh;
++  display: flex;
++  flex-direction: column;
++}
++
++.workspace::before {
++  content: '';
++  position: fixed;
++  left: 248px;
++  right: 0;
++  top: 0;
++  bottom: 0;
++  z-index: 0;
++  pointer-events: none;
++  background: radial-gradient(
++    560px circle at var(--mx, 62%) var(--my, 8%),
++    rgba(14, 122, 99, 0.11),
++    transparent 65%
++  );
++}
++
++.workspace::after {
++  content: '';
++  position: fixed;
++  left: 248px;
++  right: 0;
++  top: -8%;
++  height: 560px;
++  z-index: 0;
++  pointer-events: none;
++  background: radial-gradient(620px 320px at 82% 0%, rgba(123, 211, 182, 0.17), transparent 70%);
++  filter: blur(10px);
++  animation: workspace-aurora 16s ease-in-out infinite alternate;
++}
++
++@keyframes workspace-aurora {
++  from {
++    transform: translate3d(-2%, 0, 0) scale(1);
++    opacity: 0.65;
++  }
++
++  to {
++    transform: translate3d(4%, 26px, 0) scale(1.08);
++    opacity: 1;
++  }
++}
++
++.ambient-scan {
++  position: fixed;
++  left: 248px;
++  right: 0;
++  top: 60px;
++  height: 1px;
++  z-index: 0;
++  pointer-events: none;
++  background: linear-gradient(90deg, transparent, rgba(14, 122, 99, 0.38), transparent);
++  box-shadow: 0 0 14px rgba(123, 211, 182, 0.45);
++  opacity: 0.55;
++  animation: ambient-scan 8s linear infinite;
++}
++
++@keyframes ambient-scan {
++  from {
++    transform: translateX(-30%);
++  }
++
++  to {
++    transform: translateX(130%);
++  }
++}
++
++.ambient-field {
++  position: fixed;
++  left: 248px;
++  right: 0;
++  top: 0;
++  bottom: 0;
++  z-index: 0;
++}
++
++.topbar {
++  position: sticky;
++  top: 0;
++  z-index: 15;
++  height: 60px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 16px;
++  padding: 0 32px;
++  background: rgba(245, 244, 239, 0.88);
++  backdrop-filter: blur(10px);
++  border-bottom: 1px solid var(--line);
++}
++
++.crumb {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  font-size: 12.5px;
++}
++
++.crumb-root {
++  color: var(--text-faint);
++}
++
++.crumb-sep {
++  color: var(--line);
++}
++
++.crumb-current {
++  font-weight: 600;
++  color: var(--text-primary);
++}
++
++.topbar-right {
++  display: flex;
++  align-items: center;
++  gap: 16px;
++}
++
++.topbar-date {
++  font-size: 11px;
++  color: var(--text-secondary);
++  letter-spacing: 0.04em;
++}
++
++.search-trigger {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  height: 32px;
++  padding: 0 10px;
++  border: 1px solid var(--line);
++  border-radius: 4px;
++  background: var(--surface);
++  color: var(--text-secondary);
++  font-family: var(--font-sans);
++  font-size: 12px;
++  cursor: pointer;
++  transition:
++    border-color 0.18s ease,
++    color 0.18s ease;
++}
++
++.search-trigger:hover {
++  border-color: var(--jade-600);
++  color: var(--jade-700);
++}
++
++.search-kbd {
++  padding: 2px 5px;
++  border: 1px solid var(--line-soft);
++  border-radius: 3px;
++  font-family: var(--font-mono);
++  font-size: 8.5px;
++  letter-spacing: 0.04em;
++  color: var(--text-faint);
++  background: var(--surface-soft);
++}
++
++.icon-btn {
++  position: relative;
++  width: 32px;
++  height: 32px;
++  display: grid;
++  place-items: center;
++  border: 1px solid var(--line);
++  border-radius: 4px;
++  background: var(--surface);
++  color: var(--text-regular);
++  cursor: pointer;
++  transition: all 0.18s ease;
++}
++
++.icon-btn:hover {
++  border-color: var(--ink-700);
++  color: var(--ink-900);
++}
++
++.unread-dot {
++  position: absolute;
++  top: 5px;
++  right: 5px;
++  width: 6px;
++  height: 6px;
++  border-radius: 50%;
++  background: var(--clay-600);
++  box-shadow: 0 0 0 2px var(--paper);
++}
++
++.role-pill {
++  padding: 4px 10px;
++  border: 1px solid var(--line);
++  border-radius: 999px;
++  font-family: var(--font-mono);
++  font-size: 10px;
++  letter-spacing: 0.1em;
++  color: var(--text-secondary);
++  background: var(--surface);
++}
++
++.content {
++  position: relative;
++  z-index: 1;
++  flex: 1;
++  width: 100%;
++  max-width: 1280px;
++  margin: 0 auto;
++  /* 底部预留 AI 悬浮球高度，避免最后一行内容被遮挡 */
++  padding: 28px 32px 88px;
++}
++
++.content-foot {
++  position: relative;
++  z-index: 1;
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  max-width: 1280px;
++  width: 100%;
++  margin: 0 auto;
++  padding: 0 32px 28px;
++}
++
++.foot-brand {
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.2em;
++  color: var(--text-faint);
++}
++
++.foot-note {
++  font-size: 11px;
++  color: var(--text-faint);
++}
++
++.notice-head {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  padding-bottom: 12px;
++  border-bottom: 1px solid var(--line-soft);
++}
++
++.notice-title {
++  margin: 0;
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.notice-sub {
++  margin: 4px 0 0;
++  font-size: 9.5px;
++  letter-spacing: 0.14em;
++  color: var(--text-faint);
++}
++
++.notice-empty {
++  padding: 28px 0;
++  text-align: center;
++  font-size: 12px;
++  color: var(--text-secondary);
++}
++
++.notice-list {
++  list-style: none;
++  margin: 0;
++  padding: 0;
++  max-height: 340px;
++  overflow-y: auto;
++}
++
++.notice-item {
++  padding: 0;
++  border-bottom: 1px solid var(--line-soft);
++  transition: background 0.16s ease;
++}
++
++.notice-hit {
++  display: block;
++  width: 100%;
++  padding: 12px 8px;
++  border: 0;
++  background: transparent;
++  font-family: var(--font-sans);
++  text-align: left;
++  cursor: pointer;
++}
++
++.notice-item:last-child {
++  border-bottom: none;
++}
++
++.notice-item:hover {
++  background: var(--surface-soft);
++}
++
++.notice-item.unread .notice-item-title::before {
++  content: '';
++  display: inline-block;
++  width: 5px;
++  height: 5px;
++  border-radius: 50%;
++  background: var(--clay-600);
++  margin-right: 6px;
++  vertical-align: middle;
++}
++
++.notice-item-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++}
++
++.notice-item-title {
++  font-size: 12px;
++  font-weight: 600;
++  color: var(--text-primary);
++}
++
++.notice-time {
++  font-size: 9.5px;
++  color: var(--text-faint);
++  white-space: nowrap;
++}
++
++.notice-content {
++  display: block;
++  margin: 5px 0 0;
++  font-size: 11.5px;
++  line-height: 1.65;
++  color: var(--text-regular);
++}
++
++.notice-foot {
++  display: flex;
++  justify-content: center;
++  padding-top: 10px;
++  margin-top: 4px;
++  border-top: 1px solid var(--line-soft);
++}
++
++@media (max-width: 1024px) {
++  .sidebar {
++    position: sticky;
++    top: 0;
++    /* 必须高于 .nav-scrim(40)，否则抽屉与关闭按钮会被遮罩盖住、无法点击 */
++    z-index: 46;
++    display: flex;
++    flex-direction: row;
++    align-items: center;
++    width: 100%;
++    height: 56px;
++    padding: 0 12px;
++  }
++
++  .brand {
++    flex: 1;
++    gap: 10px;
++    padding: 0;
++    border-bottom: none;
++  }
++
++  .brand-mark {
++    width: 28px;
++    height: 28px;
++    font-size: 13px;
++  }
++
++  .nav-toggle {
++    display: grid;
++    place-items: center;
++    width: 40px;
++    height: 40px;
++    margin-right: 2px;
++    border: 1px solid rgba(232, 239, 235, 0.16);
++    border-radius: 4px;
++    background: transparent;
++    color: #e8efeb;
++    font-size: 18px;
++    cursor: pointer;
++  }
++
++  .drawer {
++    position: fixed;
++    inset: 0 auto 0 0;
++    z-index: 45;
++    display: flex;
++    flex-direction: column;
++    width: 280px;
++    max-width: 86vw;
++    padding: 18px 14px 16px;
++    background: var(--ink-900);
++    overflow-y: auto;
++    transform: translateX(-100%);
++    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
++  }
++
++  .drawer.is-open {
++    transform: none;
++    box-shadow: var(--shadow-lg);
++  }
++
++  .drawer-head {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    padding: 0 4px 12px;
++    border-bottom: 1px solid rgba(232, 239, 235, 0.1);
++  }
++
++  .drawer-title {
++    font-family: var(--font-mono);
++    font-size: 10px;
++    letter-spacing: 0.22em;
++    color: rgba(232, 239, 235, 0.5);
++  }
++
++  .drawer-close {
++    display: grid;
++    place-items: center;
++    width: 40px;
++    height: 40px;
++    border: 1px solid rgba(232, 239, 235, 0.14);
++    border-radius: 4px;
++    background: transparent;
++    color: rgba(232, 239, 235, 0.75);
++    cursor: pointer;
++  }
++
++  .nav-scrim {
++    position: fixed;
++    inset: 0;
++    z-index: 40;
++    background: rgba(6, 13, 11, 0.5);
++  }
++
++  .drawer .nav {
++    flex-direction: column;
++    overflow: visible;
++    margin-top: 16px;
++  }
++
++  .drawer .nav-label {
++    display: block;
++  }
++
++  .drawer .sidebar-note {
++    display: block;
++    margin-top: auto;
++  }
++
++  .drawer .sidebar-foot {
++    margin-top: 14px;
++  }
++
++  .drawer .logout {
++    width: 40px;
++    height: 40px;
++  }
++
++  .workspace {
++    margin-left: 0;
++  }
++
++  .workspace::before,
++  .workspace::after {
++    left: 0;
++  }
++
++  .ambient-scan {
++    left: 0;
++  }
++
++  .ambient-field {
++    left: 0;
++  }
++
++  .topbar {
++    top: 56px;
++    padding: 0 16px;
++  }
++
++  .content {
++    padding: 20px 16px 88px;
++  }
++
++  .topbar-date {
++    display: none;
++  }
++
++  .search-trigger span,
++  .search-trigger .search-kbd {
++    display: none;
++  }
++
++  .search-trigger {
++    width: 32px;
++    padding: 0;
++    justify-content: center;
++  }
++}
++
++@media (max-width: 640px) {
++  .role-pill {
++    display: none;
++  }
++
++  .brand-copy span {
++    display: none;
++  }
++
++  .topbar {
++    padding: 0 12px;
++    gap: 8px;
++  }
++
++  .topbar-right {
++    gap: 8px;
++  }
++
++  .content {
++    /* 预留底部空间，避免 AI 助手悬浮球遮挡最后一条记录 */
++    padding: 16px 12px 96px;
++  }
++
++  .content-foot {
++    padding: 0 12px 24px;
++  }
++
++  /* 触屏下把顶栏图标可点区域补到 40px */
++  .search-trigger,
++  .icon-btn {
++    width: 40px;
++    height: 40px;
++  }
++}
+diff --git a/src/features/auth/LoginBrandPanel.vue b/src/features/auth/LoginBrandPanel.vue
+new file mode 100644
+index 0000000..fba2656
+--- /dev/null
++++ b/src/features/auth/LoginBrandPanel.vue
+@@ -0,0 +1,65 @@
++<script setup>
++// ── 登录页 · 左侧品牌面板（纯展示） ──
++import ParticleField from '@/shared/components/ParticleField.vue'
++</script>
++
++<template>
++  <section class="brand-panel">
++    <ParticleField class="login-particles" variant="dark" :density="0.00012" />
++    <div class="aurora" aria-hidden="true" />
++    <span class="orb orb-a" aria-hidden="true" />
++    <span class="orb orb-b" aria-hidden="true" />
++    <span class="orb orb-c" aria-hidden="true" />
++    <div class="grid-lines" aria-hidden="true" />
++
++    <header class="brand-top">
++      <span class="brand-mark">T</span>
++      <div class="brand-word">
++        <strong>毕设通</strong>
++        <span>THESIS OS</span>
++      </div>
++    </header>
++
++    <div class="brand-main">
++      <p class="eyebrow light">GRADUATION PROJECT OPERATING SYSTEM</p>
++      <h1 class="brand-title">
++        毕业设计<br />
++        <em>全流程</em>管理
++      </h1>
++      <p class="brand-desc">
++        从课题申请到答辩归档，把学生、导师、教务放进同一条进度线上。
++        用可解释的风险评分替代事后催办。
++      </p>
++
++      <ul class="feature-list">
++        <li>
++          <span class="feature-index">01</span>
++          <div>
++            <strong>阶段推进</strong>
++            <span>选题 · 开题 · 中期 · 答辩 · 归档，逐级流转</span>
++          </div>
++        </li>
++        <li>
++          <span class="feature-index">02</span>
++          <div>
++            <strong>里程碑协作</strong>
++            <span>材料提交、导师批阅、版本与通知闭环</span>
++          </div>
++        </li>
++        <li>
++          <span class="feature-index">03</span>
++          <div>
++            <strong>风险预警</strong>
++            <span>四因子加权，输出可解释的进度风险</span>
++          </div>
++        </li>
++      </ul>
++    </div>
++
++    <footer class="brand-foot">
++      <span>4C · 2027</span>
++      <span class="dot" />
++      <span>本科毕业设计</span>
++    </footer>
++  </section>
++</template>
+diff --git a/src/features/auth/LoginView.vue b/src/features/auth/LoginView.vue
+index 8be2ba1..ed9532a 100644
+--- a/src/features/auth/LoginView.vue
++++ b/src/features/auth/LoginView.vue
+@@ -2,9 +2,10 @@
+ // ── 登录页 ──
+ import { reactive, ref } from 'vue'
+ import { useRoute, useRouter } from 'vue-router'
+-import { ElMessage } from 'element-plus'
+ import { useAuthStore } from '@/stores/auth.js'
+-import ParticleField from '@/shared/components/ParticleField.vue'
++import LoginBrandPanel from './LoginBrandPanel.vue'
++import RegisterDialog from './RegisterDialog.vue'
++import './login.css'
+ 
+ const route = useRoute()
+ const router = useRouter()
+@@ -13,6 +14,7 @@ const auth = useAuthStore()
+ const formRef = ref(null)
+ const loading = ref(false)
+ const errorMessage = ref('')
++const registerVisible = ref(false)
+ 
+ const form = reactive({ email: '', password: '' })
+ 
+@@ -58,107 +60,14 @@ function fillDemo(email) {
+   errorMessage.value = ''
+ }
+ 
+-// ── 学生注册 ──
+-const registerVisible = ref(false)
+-const registerRef = ref(null)
+-const registering = ref(false)
+-const registerForm = reactive({ name: '', email: '', password: '', studentNo: '', department: '' })
+-
+-const registerRules = {
+-  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+-  email: [
+-    { required: true, message: '请输入邮箱', trigger: 'blur' },
+-    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' },
+-  ],
+-  password: [
+-    { required: true, message: '请输入密码', trigger: 'blur' },
+-    { min: 6, message: '密码至少 6 位', trigger: 'blur' },
+-  ],
+-}
+-
+ function openRegister() {
+   registerVisible.value = true
+ }
+-
+-async function submitRegister() {
+-  if (registering.value || !registerRef.value) return
+-  const valid = await registerRef.value.validate().catch(() => false)
+-  if (!valid) return
+-
+-  registering.value = true
+-  try {
+-    await auth.register({ ...registerForm })
+-    ElMessage.success('注册成功，已自动登录')
+-    registerVisible.value = false
+-    router.replace('/topics')
+-  } catch (error) {
+-    ElMessage.error(error.message)
+-  } finally {
+-    registering.value = false
+-  }
+-}
+ </script>
+ 
+ <template>
+   <div class="login-page">
+-    <section class="brand-panel">
+-      <ParticleField class="login-particles" variant="dark" :density="0.00012" />
+-      <div class="aurora" aria-hidden="true" />
+-      <span class="orb orb-a" aria-hidden="true" />
+-      <span class="orb orb-b" aria-hidden="true" />
+-      <span class="orb orb-c" aria-hidden="true" />
+-      <div class="grid-lines" aria-hidden="true" />
+-
+-      <header class="brand-top">
+-        <span class="brand-mark">T</span>
+-        <div class="brand-word">
+-          <strong>毕设通</strong>
+-          <span>THESIS OS</span>
+-        </div>
+-      </header>
+-
+-      <div class="brand-main">
+-        <p class="eyebrow light">GRADUATION PROJECT OPERATING SYSTEM</p>
+-        <h1 class="brand-title">
+-          毕业设计<br />
+-          <em>全流程</em>管理
+-        </h1>
+-        <p class="brand-desc">
+-          从课题申请到答辩归档，把学生、导师、教务放进同一条进度线上。
+-          用可解释的风险评分替代事后催办。
+-        </p>
+-
+-        <ul class="feature-list">
+-          <li>
+-            <span class="feature-index">01</span>
+-            <div>
+-              <strong>阶段推进</strong>
+-              <span>选题 · 开题 · 中期 · 答辩 · 归档，逐级流转</span>
+-            </div>
+-          </li>
+-          <li>
+-            <span class="feature-index">02</span>
+-            <div>
+-              <strong>里程碑协作</strong>
+-              <span>材料提交、导师批阅、版本与通知闭环</span>
+-            </div>
+-          </li>
+-          <li>
+-            <span class="feature-index">03</span>
+-            <div>
+-              <strong>风险预警</strong>
+-              <span>四因子加权，输出可解释的进度风险</span>
+-            </div>
+-          </li>
+-        </ul>
+-      </div>
+-
+-      <footer class="brand-foot">
+-        <span>4C · 2027</span>
+-        <span class="dot" />
+-        <span>本科毕业设计</span>
+-      </footer>
+-    </section>
++    <LoginBrandPanel />
+ 
+     <section class="form-panel">
+       <div class="form-inner">
+@@ -224,639 +133,6 @@ async function submitRegister() {
+       <p class="form-foot">THESIS OS · 毕业设计全流程管理</p>
+     </section>
+ 
+-    <el-dialog v-model="registerVisible" title="学生注册" width="480px">
+-      <el-form ref="registerRef" :model="registerForm" :rules="registerRules" label-position="top">
+-        <el-form-item label="姓名" prop="name">
+-          <el-input v-model="registerForm.name" maxlength="20" />
+-        </el-form-item>
+-        <el-form-item label="邮箱" prop="email">
+-          <el-input v-model="registerForm.email" placeholder="name@school.edu" />
+-        </el-form-item>
+-        <el-form-item label="密码" prop="password">
+-          <el-input
+-            v-model="registerForm.password"
+-            type="password"
+-            show-password
+-            placeholder="至少 6 位"
+-          />
+-        </el-form-item>
+-        <el-form-item label="学号">
+-          <el-input v-model="registerForm.studentNo" maxlength="20" />
+-        </el-form-item>
+-        <el-form-item label="学院">
+-          <el-input v-model="registerForm.department" maxlength="30" />
+-        </el-form-item>
+-      </el-form>
+-      <template #footer>
+-        <el-button @click="registerVisible = false">取消</el-button>
+-        <el-button type="primary" :loading="registering" @click="submitRegister">注册并登录</el-button>
+-      </template>
+-    </el-dialog>
++    <RegisterDialog v-model="registerVisible" />
+   </div>
+ </template>
+-
+-<style scoped>
+-.login-page {
+-  min-height: 100vh;
+-  display: grid;
+-  grid-template-columns: minmax(0, 1fr) 540px;
+-}
+-
+-/* ── 左侧品牌面板 ── */
+-.brand-panel {
+-  position: relative;
+-  display: flex;
+-  flex-direction: column;
+-  justify-content: space-between;
+-  padding: 36px 56px 32px;
+-  background:
+-    radial-gradient(circle at 82% 8%, rgba(123, 211, 182, 0.16), transparent 42%),
+-    radial-gradient(circle at 12% 92%, rgba(14, 122, 99, 0.22), transparent 46%), var(--ink-900);
+-  color: #e8efeb;
+-  overflow: hidden;
+-}
+-
+-.brand-panel::after {
+-  content: '';
+-  position: absolute;
+-  top: -140px;
+-  right: -120px;
+-  width: 520px;
+-  height: 520px;
+-  border-radius: 50%;
+-  background: radial-gradient(circle, rgba(123, 211, 182, 0.18), transparent 68%);
+-  filter: blur(30px);
+-  animation: drift 16s ease-in-out infinite alternate;
+-  pointer-events: none;
+-}
+-
+-.grid-lines {
+-  position: absolute;
+-  inset: 0;
+-  background-image:
+-    linear-gradient(rgba(232, 239, 235, 0.045) 1px, transparent 1px),
+-    linear-gradient(90deg, rgba(232, 239, 235, 0.045) 1px, transparent 1px);
+-  background-size: 72px 72px;
+-  mask-image: radial-gradient(ellipse at 60% 40%, #000 40%, transparent 82%);
+-  pointer-events: none;
+-  overflow: hidden;
+-}
+-
+-.login-particles {
+-  position: absolute;
+-  inset: 0;
+-  z-index: 0;
+-}
+-
+-.aurora {
+-  position: absolute;
+-  inset: -32%;
+-  z-index: 0;
+-  background: conic-gradient(
+-    from 0deg,
+-    transparent 0deg,
+-    rgba(123, 211, 182, 0.12) 70deg,
+-    transparent 150deg,
+-    transparent 250deg,
+-    rgba(14, 122, 99, 0.16) 305deg,
+-    transparent 360deg
+-  );
+-  filter: blur(46px);
+-  opacity: 0.75;
+-  animation: aurora-spin 28s linear infinite;
+-  pointer-events: none;
+-}
+-
+-@keyframes aurora-spin {
+-  to {
+-    transform: rotate(360deg);
+-  }
+-}
+-
+-.orb {
+-  position: absolute;
+-  z-index: 0;
+-  border-radius: 50%;
+-  pointer-events: none;
+-  filter: blur(20px);
+-  opacity: 0.6;
+-  animation: orb-float 13s ease-in-out infinite alternate;
+-}
+-
+-.orb-a {
+-  left: 10%;
+-  top: 58%;
+-  width: 190px;
+-  height: 190px;
+-  background: radial-gradient(circle, rgba(123, 211, 182, 0.22), transparent 70%);
+-}
+-
+-.orb-b {
+-  right: 16%;
+-  top: 20%;
+-  width: 130px;
+-  height: 130px;
+-  background: radial-gradient(circle, rgba(14, 122, 99, 0.34), transparent 70%);
+-  animation-delay: -4.5s;
+-}
+-
+-.orb-c {
+-  left: 56%;
+-  bottom: 10%;
+-  width: 90px;
+-  height: 90px;
+-  background: radial-gradient(circle, rgba(230, 255, 245, 0.18), transparent 70%);
+-  animation-delay: -8s;
+-}
+-
+-@keyframes orb-float {
+-  from {
+-    transform: translate3d(0, 0, 0) scale(1);
+-  }
+-
+-  to {
+-    transform: translate3d(20px, -28px, 0) scale(1.14);
+-  }
+-}
+-
+-.grid-lines::after {
+-  content: '';
+-  position: absolute;
+-  left: 0;
+-  right: 0;
+-  height: 140px;
+-  background: linear-gradient(180deg, transparent, rgba(123, 211, 182, 0.07), transparent);
+-  animation: scan 11s linear infinite;
+-}
+-
+-@keyframes scan {
+-  from {
+-    top: -20%;
+-  }
+-
+-  to {
+-    top: 110%;
+-  }
+-}
+-
+-@keyframes drift {
+-  from {
+-    transform: translate3d(0, 0, 0) scale(1);
+-  }
+-
+-  to {
+-    transform: translate3d(-46px, 54px, 0) scale(1.12);
+-  }
+-}
+-
+-.brand-top,
+-.brand-main,
+-.brand-foot {
+-  position: relative;
+-  z-index: 1;
+-}
+-
+-.brand-top {
+-  display: flex;
+-  align-items: center;
+-  gap: 12px;
+-}
+-
+-.brand-mark {
+-  width: 34px;
+-  height: 34px;
+-  display: grid;
+-  place-items: center;
+-  border: 1px solid var(--jade-300);
+-  border-radius: 3px;
+-  color: var(--jade-300);
+-  font-family: var(--font-mono);
+-  font-size: 16px;
+-  font-weight: 600;
+-}
+-
+-.brand-word {
+-  display: flex;
+-  flex-direction: column;
+-  line-height: 1.2;
+-}
+-
+-.brand-word strong {
+-  font-size: 14px;
+-  letter-spacing: 0.1em;
+-}
+-
+-.brand-word span {
+-  font-family: var(--font-mono);
+-  font-size: 9px;
+-  letter-spacing: 0.24em;
+-  color: rgba(232, 239, 235, 0.4);
+-}
+-
+-.brand-main {
+-  max-width: 560px;
+-}
+-
+-.eyebrow.light {
+-  color: var(--jade-300);
+-}
+-
+-.brand-title {
+-  margin: 0;
+-  font-size: clamp(40px, 4.6vw, 62px);
+-  font-weight: 650;
+-  line-height: 1.12;
+-  letter-spacing: -0.02em;
+-}
+-
+-.brand-title em {
+-  font-style: normal;
+-  background: linear-gradient(100deg, #7bd3b6, #e6fff5 55%, #7bd3b6);
+-  background-clip: text;
+-  -webkit-background-clip: text;
+-  color: transparent;
+-}
+-
+-.brand-desc {
+-  max-width: 430px;
+-  margin: 22px 0 0;
+-  font-size: 13.5px;
+-  line-height: 1.9;
+-  color: rgba(232, 239, 235, 0.62);
+-}
+-
+-.feature-list {
+-  list-style: none;
+-  margin: 40px 0 0;
+-  padding: 0;
+-  border-top: 1px solid rgba(232, 239, 235, 0.12);
+-}
+-
+-.feature-list li {
+-  display: flex;
+-  gap: 18px;
+-  padding: 16px 0;
+-  border-bottom: 1px solid rgba(232, 239, 235, 0.12);
+-}
+-
+-.feature-index {
+-  font-family: var(--font-mono);
+-  font-size: 10px;
+-  letter-spacing: 0.1em;
+-  color: rgba(123, 211, 182, 0.7);
+-  padding-top: 3px;
+-}
+-
+-.feature-list div {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 4px;
+-}
+-
+-.feature-list strong {
+-  font-size: 13.5px;
+-  font-weight: 600;
+-  color: #e8efeb;
+-}
+-
+-.feature-list div span {
+-  font-size: 12px;
+-  color: rgba(232, 239, 235, 0.45);
+-}
+-
+-.brand-foot {
+-  display: flex;
+-  align-items: center;
+-  gap: 10px;
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.16em;
+-  color: rgba(232, 239, 235, 0.3);
+-}
+-
+-.dot {
+-  width: 3px;
+-  height: 3px;
+-  border-radius: 50%;
+-  background: currentColor;
+-}
+-
+-/* ── 右侧表单 ── */
+-.form-panel {
+-  display: flex;
+-  flex-direction: column;
+-  justify-content: center;
+-  padding: 48px 64px;
+-  background: var(--paper);
+-  border-left: 1px solid var(--line);
+-}
+-
+-.form-inner {
+-  width: 100%;
+-  max-width: 380px;
+-  margin: 0 auto;
+-}
+-
+-.form-title {
+-  margin: 0;
+-  font-size: 30px;
+-  font-weight: 650;
+-  letter-spacing: -0.02em;
+-}
+-
+-.form-sub {
+-  margin: 8px 0 30px;
+-  font-size: 13px;
+-  color: var(--text-secondary);
+-}
+-
+-.login-form :deep(.el-form-item__label) {
+-  font-size: 11px;
+-  font-weight: 600;
+-  letter-spacing: 0.08em;
+-  color: var(--text-secondary);
+-  padding-bottom: 6px;
+-}
+-
+-.login-form :deep(.el-input__wrapper) {
+-  padding: 4px 12px;
+-  background: var(--surface);
+-}
+-
+-.submit {
+-  width: 100%;
+-  height: 44px;
+-  margin-top: 6px;
+-  --el-button-bg-color: var(--ink-900);
+-  --el-button-border-color: var(--ink-900);
+-  --el-button-hover-bg-color: var(--jade-700);
+-  --el-button-hover-border-color: var(--jade-700);
+-  --el-button-active-bg-color: var(--jade-700);
+-  letter-spacing: 0.04em;
+-}
+-
+-.error {
+-  margin: 0 0 12px;
+-  font-size: 12.5px;
+-  color: var(--clay-600);
+-}
+-
+-.switch {
+-  margin-top: 14px;
+-  display: flex;
+-  align-items: center;
+-  justify-content: center;
+-  gap: 2px;
+-  font-size: 12px;
+-  color: var(--text-secondary);
+-}
+-
+-.demo {
+-  margin-top: 36px;
+-  padding-top: 20px;
+-  border-top: 1px solid var(--line);
+-}
+-
+-.demo-head {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  margin-bottom: 6px;
+-  font-family: var(--font-mono);
+-  font-size: 9.5px;
+-  letter-spacing: 0.16em;
+-  color: var(--text-faint);
+-}
+-
+-.demo-hint {
+-  letter-spacing: 0;
+-  font-family: var(--font-sans);
+-  font-size: 11px;
+-}
+-
+-.demo-item {
+-  display: grid;
+-  grid-template-columns: 64px 74px 1fr 16px;
+-  align-items: center;
+-  gap: 8px;
+-  width: 100%;
+-  padding: 11px 8px;
+-  border: none;
+-  border-bottom: 1px solid var(--line-soft);
+-  background: transparent;
+-  text-align: left;
+-  cursor: pointer;
+-  transition:
+-    background 0.16s ease,
+-    padding-left 0.16s ease;
+-}
+-
+-.demo-item:hover {
+-  background: var(--surface);
+-  padding-left: 12px;
+-}
+-
+-.demo-code {
+-  font-family: var(--font-mono);
+-  font-size: 9px;
+-  letter-spacing: 0.08em;
+-  color: var(--jade-600);
+-}
+-
+-.demo-role {
+-  font-size: 12px;
+-  color: var(--text-primary);
+-}
+-
+-.demo-email {
+-  font-family: var(--font-mono);
+-  font-size: 11px;
+-  color: var(--text-secondary);
+-  overflow: hidden;
+-  text-overflow: ellipsis;
+-}
+-
+-.demo-arrow {
+-  font-size: 12px;
+-  color: var(--text-faint);
+-}
+-
+-.form-foot {
+-  margin: 40px auto 0;
+-  font-family: var(--font-mono);
+-  font-size: 9px;
+-  letter-spacing: 0.18em;
+-  color: var(--text-faint);
+-}
+-
+-/* ── 入场编排 ── */
+-.brand-top {
+-  animation: rise 0.6s 0.05s both;
+-}
+-
+-.brand-main .eyebrow {
+-  animation: rise 0.6s 0.14s both;
+-}
+-
+-.brand-title {
+-  animation: rise 0.7s 0.2s both;
+-}
+-
+-.brand-desc {
+-  animation: rise 0.7s 0.28s both;
+-}
+-
+-.feature-list li {
+-  animation: rise 0.6s both;
+-}
+-
+-.feature-list li:nth-child(1) {
+-  animation-delay: 0.36s;
+-}
+-
+-.feature-list li:nth-child(2) {
+-  animation-delay: 0.44s;
+-}
+-
+-.feature-list li:nth-child(3) {
+-  animation-delay: 0.52s;
+-}
+-
+-.brand-foot {
+-  animation: rise 0.6s 0.62s both;
+-}
+-
+-.form-inner > .eyebrow {
+-  animation: rise 0.55s 0.12s both;
+-}
+-
+-.form-title {
+-  animation: rise 0.6s 0.18s both;
+-}
+-
+-.form-sub {
+-  animation: rise 0.6s 0.24s both;
+-}
+-
+-.login-form {
+-  animation: rise 0.6s 0.3s both;
+-}
+-
+-.switch {
+-  animation: rise 0.6s 0.36s both;
+-}
+-
+-.demo {
+-  animation: rise 0.6s 0.42s both;
+-}
+-
+-.form-foot {
+-  animation: fade 0.8s 0.5s both;
+-}
+-
+-@keyframes fade {
+-  from {
+-    opacity: 0;
+-  }
+-
+-  to {
+-    opacity: 1;
+-  }
+-}
+-
+-@keyframes rise {
+-  from {
+-    opacity: 0;
+-    transform: translateY(14px);
+-  }
+-
+-  to {
+-    opacity: 1;
+-    transform: translateY(0);
+-  }
+-}
+-
+-@media (max-width: 960px) {
+-  .login-page {
+-    grid-template-columns: 1fr;
+-  }
+-
+-  .brand-panel {
+-    padding: 26px 24px 24px;
+-  }
+-
+-  .brand-title {
+-    font-size: 36px;
+-  }
+-
+-  .brand-desc {
+-    max-width: none;
+-    margin-top: 14px;
+-    font-size: 12.5px;
+-    line-height: 1.8;
+-  }
+-
+-  .feature-list {
+-    display: grid;
+-    grid-template-columns: repeat(3, 1fr);
+-    gap: 10px;
+-    margin-top: 18px;
+-    border-top: none;
+-  }
+-
+-  .feature-list li {
+-    display: block;
+-    padding: 10px 12px;
+-    border: 1px solid rgba(232, 239, 235, 0.14);
+-    border-radius: 3px;
+-  }
+-
+-  .feature-index {
+-    display: block;
+-    padding: 0 0 6px;
+-  }
+-
+-  .feature-list div span {
+-    display: none;
+-  }
+-
+-  .brand-foot {
+-    display: none;
+-  }
+-
+-  .form-panel {
+-    padding: 32px 24px 48px;
+-    border-left: none;
+-    border-top: 1px solid var(--line);
+-  }
+-}
+-
+-@media (max-width: 600px) {
+-  .brand-panel {
+-    padding: 20px 20px 22px;
+-  }
+-
+-  .brand-title {
+-    font-size: 30px;
+-  }
+-
+-  .brand-desc,
+-  .feature-list {
+-    display: none;
+-  }
+-
+-  .form-panel {
+-    padding: 28px 20px 44px;
+-  }
+-}
+-
+-@media (prefers-reduced-motion: reduce) {
+-  .aurora {
+-    animation-duration: 52s;
+-  }
+-
+-  .orb {
+-    animation-duration: 26s;
+-  }
+-}
+-</style>
+diff --git a/src/features/auth/RegisterDialog.vue b/src/features/auth/RegisterDialog.vue
+new file mode 100644
+index 0000000..e90f6c5
+--- /dev/null
++++ b/src/features/auth/RegisterDialog.vue
+@@ -0,0 +1,88 @@
++<script setup>
++// ── 登录页 · 学生注册弹窗 ──
++import { reactive, ref, watch } from 'vue'
++import { useRouter } from 'vue-router'
++import { ElMessage } from 'element-plus'
++import { useAuthStore } from '@/stores/auth.js'
++
++const props = defineProps({
++  modelValue: { type: Boolean, default: false },
++})
++
++const emit = defineEmits(['update:modelValue'])
++
++const router = useRouter()
++const auth = useAuthStore()
++const registerRef = ref(null)
++const registering = ref(false)
++const form = reactive({ name: '', email: '', password: '', studentNo: '', department: '' })
++
++const rules = {
++  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
++  email: [
++    { required: true, message: '请输入邮箱', trigger: 'blur' },
++    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' },
++  ],
++  password: [
++    { required: true, message: '请输入密码', trigger: 'blur' },
++    { min: 6, message: '密码至少 6 位', trigger: 'blur' },
++  ],
++}
++
++watch(
++  () => props.modelValue,
++  (visible) => {
++    if (!visible || !registerRef.value) return
++    registerRef.value.clearValidate()
++  },
++)
++
++async function submit() {
++  if (registering.value || !registerRef.value) return
++  const valid = await registerRef.value.validate().catch(() => false)
++  if (!valid) return
++
++  registering.value = true
++  try {
++    await auth.register({ ...form })
++    ElMessage.success('注册成功，已自动登录')
++    emit('update:modelValue', false)
++    router.replace('/topics')
++  } catch (error) {
++    ElMessage.error(error.message)
++  } finally {
++    registering.value = false
++  }
++}
++</script>
++
++<template>
++  <el-dialog
++    :model-value="modelValue"
++    title="学生注册"
++    width="480px"
++    @update:model-value="emit('update:modelValue', $event)"
++  >
++    <el-form ref="registerRef" :model="form" :rules="rules" label-position="top">
++      <el-form-item label="姓名" prop="name">
++        <el-input v-model="form.name" maxlength="20" />
++      </el-form-item>
++      <el-form-item label="邮箱" prop="email">
++        <el-input v-model="form.email" placeholder="name@school.edu" />
++      </el-form-item>
++      <el-form-item label="密码" prop="password">
++        <el-input v-model="form.password" type="password" show-password placeholder="至少 6 位" />
++      </el-form-item>
++      <el-form-item label="学号">
++        <el-input v-model="form.studentNo" maxlength="20" />
++      </el-form-item>
++      <el-form-item label="学院">
++        <el-input v-model="form.department" maxlength="30" />
++      </el-form-item>
++    </el-form>
++    <template #footer>
++      <el-button @click="emit('update:modelValue', false)">取消</el-button>
++      <el-button type="primary" :loading="registering" @click="submit">注册并登录</el-button>
++    </template>
++  </el-dialog>
++</template>
+diff --git a/src/features/auth/login.css b/src/features/auth/login.css
+new file mode 100644
+index 0000000..0555fa2
+--- /dev/null
++++ b/src/features/auth/login.css
+@@ -0,0 +1,604 @@
++/* ── 登录页样式：供登录页及其子组件共享（类名均带页面前缀） ── */
++.login-page {
++  min-height: 100vh;
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) 540px;
++}
++
++/* ── 左侧品牌面板 ── */
++.brand-panel {
++  position: relative;
++  display: flex;
++  flex-direction: column;
++  justify-content: space-between;
++  padding: 36px 56px 32px;
++  background:
++    radial-gradient(circle at 82% 8%, rgba(123, 211, 182, 0.16), transparent 42%),
++    radial-gradient(circle at 12% 92%, rgba(14, 122, 99, 0.22), transparent 46%), var(--ink-900);
++  color: #e8efeb;
++  overflow: hidden;
++}
++
++.brand-panel::after {
++  content: '';
++  position: absolute;
++  top: -140px;
++  right: -120px;
++  width: 520px;
++  height: 520px;
++  border-radius: 50%;
++  background: radial-gradient(circle, rgba(123, 211, 182, 0.18), transparent 68%);
++  filter: blur(30px);
++  animation: drift 16s ease-in-out infinite alternate;
++  pointer-events: none;
++}
++
++.grid-lines {
++  position: absolute;
++  inset: 0;
++  background-image:
++    linear-gradient(rgba(232, 239, 235, 0.045) 1px, transparent 1px),
++    linear-gradient(90deg, rgba(232, 239, 235, 0.045) 1px, transparent 1px);
++  background-size: 72px 72px;
++  mask-image: radial-gradient(ellipse at 60% 40%, #000 40%, transparent 82%);
++  pointer-events: none;
++  overflow: hidden;
++}
++
++.login-particles {
++  position: absolute;
++  inset: 0;
++  z-index: 0;
++}
++
++.aurora {
++  position: absolute;
++  inset: -32%;
++  z-index: 0;
++  background: conic-gradient(
++    from 0deg,
++    transparent 0deg,
++    rgba(123, 211, 182, 0.12) 70deg,
++    transparent 150deg,
++    transparent 250deg,
++    rgba(14, 122, 99, 0.16) 305deg,
++    transparent 360deg
++  );
++  filter: blur(46px);
++  opacity: 0.75;
++  animation: aurora-spin 28s linear infinite;
++  pointer-events: none;
++}
++
++@keyframes aurora-spin {
++  to {
++    transform: rotate(360deg);
++  }
++}
++
++.orb {
++  position: absolute;
++  z-index: 0;
++  border-radius: 50%;
++  pointer-events: none;
++  filter: blur(20px);
++  opacity: 0.6;
++  animation: orb-float 13s ease-in-out infinite alternate;
++}
++
++.orb-a {
++  left: 10%;
++  top: 58%;
++  width: 190px;
++  height: 190px;
++  background: radial-gradient(circle, rgba(123, 211, 182, 0.22), transparent 70%);
++}
++
++.orb-b {
++  right: 16%;
++  top: 20%;
++  width: 130px;
++  height: 130px;
++  background: radial-gradient(circle, rgba(14, 122, 99, 0.34), transparent 70%);
++  animation-delay: -4.5s;
++}
++
++.orb-c {
++  left: 56%;
++  bottom: 10%;
++  width: 90px;
++  height: 90px;
++  background: radial-gradient(circle, rgba(230, 255, 245, 0.18), transparent 70%);
++  animation-delay: -8s;
++}
++
++@keyframes orb-float {
++  from {
++    transform: translate3d(0, 0, 0) scale(1);
++  }
++
++  to {
++    transform: translate3d(20px, -28px, 0) scale(1.14);
++  }
++}
++
++.grid-lines::after {
++  content: '';
++  position: absolute;
++  left: 0;
++  right: 0;
++  height: 140px;
++  background: linear-gradient(180deg, transparent, rgba(123, 211, 182, 0.07), transparent);
++  animation: scan 11s linear infinite;
++}
++
++@keyframes scan {
++  from {
++    top: -20%;
++  }
++
++  to {
++    top: 110%;
++  }
++}
++
++@keyframes drift {
++  from {
++    transform: translate3d(0, 0, 0) scale(1);
++  }
++
++  to {
++    transform: translate3d(-46px, 54px, 0) scale(1.12);
++  }
++}
++
++.brand-top,
++.brand-main,
++.brand-foot {
++  position: relative;
++  z-index: 1;
++}
++
++.brand-top {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++}
++
++.brand-mark {
++  width: 34px;
++  height: 34px;
++  display: grid;
++  place-items: center;
++  border: 1px solid var(--jade-300);
++  border-radius: 3px;
++  color: var(--jade-300);
++  font-family: var(--font-mono);
++  font-size: 16px;
++  font-weight: 600;
++}
++
++.brand-word {
++  display: flex;
++  flex-direction: column;
++  line-height: 1.2;
++}
++
++.brand-word strong {
++  font-size: 14px;
++  letter-spacing: 0.1em;
++}
++
++.brand-word span {
++  font-family: var(--font-mono);
++  font-size: 9px;
++  letter-spacing: 0.24em;
++  color: rgba(232, 239, 235, 0.4);
++}
++
++.brand-main {
++  max-width: 560px;
++}
++
++.eyebrow.light {
++  color: var(--jade-300);
++}
++
++.brand-title {
++  margin: 0;
++  font-size: clamp(40px, 4.6vw, 62px);
++  font-weight: 650;
++  line-height: 1.12;
++  letter-spacing: -0.02em;
++}
++
++.brand-title em {
++  font-style: normal;
++  background: linear-gradient(100deg, #7bd3b6, #e6fff5 55%, #7bd3b6);
++  background-clip: text;
++  -webkit-background-clip: text;
++  color: transparent;
++}
++
++.brand-desc {
++  max-width: 430px;
++  margin: 22px 0 0;
++  font-size: 13.5px;
++  line-height: 1.9;
++  color: rgba(232, 239, 235, 0.62);
++}
++
++.feature-list {
++  list-style: none;
++  margin: 40px 0 0;
++  padding: 0;
++  border-top: 1px solid rgba(232, 239, 235, 0.12);
++}
++
++.feature-list li {
++  display: flex;
++  gap: 18px;
++  padding: 16px 0;
++  border-bottom: 1px solid rgba(232, 239, 235, 0.12);
++}
++
++.feature-index {
++  font-family: var(--font-mono);
++  font-size: 10px;
++  letter-spacing: 0.1em;
++  color: rgba(123, 211, 182, 0.7);
++  padding-top: 3px;
++}
++
++.feature-list div {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.feature-list strong {
++  font-size: 13.5px;
++  font-weight: 600;
++  color: #e8efeb;
++}
++
++.feature-list div span {
++  font-size: 12px;
++  color: rgba(232, 239, 235, 0.45);
++}
++
++.brand-foot {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.16em;
++  color: rgba(232, 239, 235, 0.3);
++}
++
++.dot {
++  width: 3px;
++  height: 3px;
++  border-radius: 50%;
++  background: currentColor;
++}
++
++/* ── 右侧表单 ── */
++.form-panel {
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  padding: 48px 64px;
++  background: var(--paper);
++  border-left: 1px solid var(--line);
++}
++
++.form-inner {
++  width: 100%;
++  max-width: 380px;
++  margin: 0 auto;
++}
++
++.form-title {
++  margin: 0;
++  font-size: 30px;
++  font-weight: 650;
++  letter-spacing: -0.02em;
++}
++
++.form-sub {
++  margin: 8px 0 30px;
++  font-size: 13px;
++  color: var(--text-secondary);
++}
++
++.login-form :deep(.el-form-item__label) {
++  font-size: 11px;
++  font-weight: 600;
++  letter-spacing: 0.08em;
++  color: var(--text-secondary);
++  padding-bottom: 6px;
++}
++
++.login-form :deep(.el-input__wrapper) {
++  padding: 4px 12px;
++  background: var(--surface);
++}
++
++.submit {
++  width: 100%;
++  height: 44px;
++  margin-top: 6px;
++  --el-button-bg-color: var(--ink-900);
++  --el-button-border-color: var(--ink-900);
++  --el-button-hover-bg-color: var(--jade-700);
++  --el-button-hover-border-color: var(--jade-700);
++  --el-button-active-bg-color: var(--jade-700);
++  letter-spacing: 0.04em;
++}
++
++.error {
++  margin: 0 0 12px;
++  font-size: 12.5px;
++  color: var(--clay-600);
++}
++
++.switch {
++  margin-top: 14px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 2px;
++  font-size: 12px;
++  color: var(--text-secondary);
++}
++
++.demo {
++  margin-top: 36px;
++  padding-top: 20px;
++  border-top: 1px solid var(--line);
++}
++
++.demo-head {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  margin-bottom: 6px;
++  font-family: var(--font-mono);
++  font-size: 9.5px;
++  letter-spacing: 0.16em;
++  color: var(--text-faint);
++}
++
++.demo-hint {
++  letter-spacing: 0;
++  font-family: var(--font-sans);
++  font-size: 11px;
++}
++
++.demo-item {
++  display: grid;
++  grid-template-columns: 64px 74px 1fr 16px;
++  align-items: center;
++  gap: 8px;
++  width: 100%;
++  padding: 11px 8px;
++  border: none;
++  border-bottom: 1px solid var(--line-soft);
++  background: transparent;
++  text-align: left;
++  cursor: pointer;
++  transition:
++    background 0.16s ease,
++    padding-left 0.16s ease;
++}
++
++.demo-item:hover {
++  background: var(--surface);
++  padding-left: 12px;
++}
++
++.demo-code {
++  font-family: var(--font-mono);
++  font-size: 9px;
++  letter-spacing: 0.08em;
++  color: var(--jade-600);
++}
++
++.demo-role {
++  font-size: 12px;
++  color: var(--text-primary);
++}
++
++.demo-email {
++  font-family: var(--font-mono);
++  font-size: 11px;
++  color: var(--text-secondary);
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++.demo-arrow {
++  font-size: 12px;
++  color: var(--text-faint);
++}
++
++.form-foot {
++  margin: 40px auto 0;
++  font-family: var(--font-mono);
++  font-size: 9px;
++  letter-spacing: 0.18em;
++  color: var(--text-faint);
++}
++
++/* ── 入场编排 ── */
++.brand-top {
++  animation: rise 0.6s 0.05s both;
++}
++
++.brand-main .eyebrow {
++  animation: rise 0.6s 0.14s both;
++}
++
++.brand-title {
++  animation: rise 0.7s 0.2s both;
++}
++
++.brand-desc {
++  animation: rise 0.7s 0.28s both;
++}
++
++.feature-list li {
++  animation: rise 0.6s both;
++}
++
++.feature-list li:nth-child(1) {
++  animation-delay: 0.36s;
++}
++
++.feature-list li:nth-child(2) {
++  animation-delay: 0.44s;
++}
++
++.feature-list li:nth-child(3) {
++  animation-delay: 0.52s;
++}
++
++.brand-foot {
++  animation: rise 0.6s 0.62s both;
++}
++
++.form-inner > .eyebrow {
++  animation: rise 0.55s 0.12s both;
++}
++
++.form-title {
++  animation: rise 0.6s 0.18s both;
++}
++
++.form-sub {
++  animation: rise 0.6s 0.24s both;
++}
++
++.login-form {
++  animation: rise 0.6s 0.3s both;
++}
++
++.switch {
++  animation: rise 0.6s 0.36s both;
++}
++
++.demo {
++  animation: rise 0.6s 0.42s both;
++}
++
++.form-foot {
++  animation: fade 0.8s 0.5s both;
++}
++
++@keyframes fade {
++  from {
++    opacity: 0;
++  }
++
++  to {
++    opacity: 1;
++  }
++}
++
++@keyframes rise {
++  from {
++    opacity: 0;
++    transform: translateY(14px);
++  }
++
++  to {
++    opacity: 1;
++    transform: translateY(0);
++  }
++}
++
++@media (max-width: 960px) {
++  .login-page {
++    grid-template-columns: 1fr;
++  }
++
++  .brand-panel {
++    padding: 26px 24px 24px;
++  }
++
++  .brand-title {
++    font-size: 36px;
++  }
++
++  .brand-desc {
++    max-width: none;
++    margin-top: 14px;
++    font-size: 12.5px;
++    line-height: 1.8;
++  }
++
++  .feature-list {
++    display: grid;
++    grid-template-columns: repeat(3, 1fr);
++    gap: 10px;
++    margin-top: 18px;
++    border-top: none;
++  }
++
++  .feature-list li {
++    display: block;
++    padding: 10px 12px;
++    border: 1px solid rgba(232, 239, 235, 0.14);
++    border-radius: 3px;
++  }
++
++  .feature-index {
++    display: block;
++    padding: 0 0 6px;
++  }
++
++  .feature-list div span {
++    display: none;
++  }
++
++  .brand-foot {
++    display: none;
++  }
++
++  .form-panel {
++    padding: 32px 24px 48px;
++    border-left: none;
++    border-top: 1px solid var(--line);
++  }
++}
++
++@media (max-width: 600px) {
++  .brand-panel {
++    padding: 20px 20px 22px;
++  }
++
++  .brand-title {
++    font-size: 30px;
++  }
++
++  .brand-desc,
++  .feature-list {
++    display: none;
++  }
++
++  .form-panel {
++    padding: 28px 20px 44px;
++  }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .aurora {
++    animation-duration: 52s;
++  }
++
++  .orb {
++    animation-duration: 26s;
++  }
++}
+diff --git a/src/features/dashboard/DashboardView.vue b/src/features/dashboard/DashboardView.vue
+index 82fa365..bc2cbe3 100644
+--- a/src/features/dashboard/DashboardView.vue
++++ b/src/features/dashboard/DashboardView.vue
+@@ -10,6 +10,8 @@ import { RISK_LEVEL } from '@/shared/types/dict.js'
+ import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
++import KpiGrid from './components/KpiGrid.vue'
++import HighRiskProjects from './components/HighRiskProjects.vue'
+ 
+ const router = useRouter()
+ const auth = useAuthStore()
+@@ -114,16 +116,7 @@ function openProject(id) {
+     </div>
+ 
+     <template v-else-if="data">
+-      <div class="kpi-grid">
+-        <article v-for="item in stats" :key="item.label" class="kpi">
+-          <div class="kpi-top">
+-            <span class="kpi-label">{{ item.label }}</span>
+-            <span class="kpi-index num">{{ item.index }}</span>
+-          </div>
+-          <strong class="kpi-value num"><AnimatedNumber :value="item.value" /></strong>
+-          <span class="kpi-note">{{ item.note }}</span>
+-        </article>
+-      </div>
++      <KpiGrid :stats="stats" />
+ 
+       <div class="chart-grid">
+         <section class="panel">
+@@ -250,57 +243,7 @@ function openProject(id) {
+         </div>
+       </section>
+ 
+-      <section class="panel">
+-        <div class="panel-head">
+-          <div class="panel-title">
+-            <h2 class="section-title">高风险项目</h2>
+-            <span class="panel-count num">TOP 5</span>
+-          </div>
+-          <span class="panel-note">按风险分倒序</span>
+-        </div>
+-        <div class="table-wrap">
+-          <el-table :data="data.topRiskProjects" empty-text="暂无项目">
+-            <el-table-column label="项目" min-width="300">
+-              <template #default="{ row }">
+-                <button type="button" class="project-link" @click="openProject(row.projectId)">
+-                  {{ row.title }}
+-                </button>
+-              </template>
+-            </el-table-column>
+-            <el-table-column prop="student" label="学生" width="130" />
+-            <el-table-column label="风险分" width="120">
+-              <template #default="{ row }">
+-                <span class="risk-score num" :style="{ color: riskColor(row.level) }">{{ row.score }}</span>
+-              </template>
+-            </el-table-column>
+-            <el-table-column label="等级" width="110">
+-              <template #default="{ row }">
+-                <el-tag :type="RISK_LEVEL[row.level].elType" effect="light">{{ row.levelLabel }}</el-tag>
+-              </template>
+-            </el-table-column>
+-            <el-table-column label="" width="90" align="right">
+-              <template #default="{ row }">
+-                <el-button link type="primary" size="small" @click="openProject(row.projectId)">查看 →</el-button>
+-              </template>
+-            </el-table-column>
+-          </el-table>
+-        </div>
+-
+-        <ul class="risk-cards">
+-          <li v-for="row in data.topRiskProjects" :key="row.projectId" class="risk-card">
+-            <button type="button" class="risk-card-hit" @click="openProject(row.projectId)">
+-              <span class="risk-card-title">{{ row.title }}</span>
+-              <span class="risk-card-meta">
+-                <span>{{ row.student || '—' }}</span>
+-                <span class="risk-score num" :style="{ color: riskColor(row.level) }">
+-                  {{ row.score }} · {{ row.levelLabel }}
+-                </span>
+-              </span>
+-            </button>
+-          </li>
+-          <li v-if="!data.topRiskProjects.length" class="risk-card-empty">暂无高风险项目</li>
+-        </ul>
+-      </section>
++      <HighRiskProjects :projects="data.topRiskProjects" @select="openProject" />
+ 
+       <section v-if="auth.isAdmin && data.advisorLoad.length" class="panel">
+         <div class="panel-head">
+@@ -330,59 +273,6 @@ function openProject(id) {
+ </template>
+ 
+ <style scoped>
+-.kpi-grid {
+-  display: grid;
+-  grid-template-columns: repeat(5, minmax(0, 1fr));
+-  gap: 12px;
+-  margin-bottom: 16px;
+-}
+-
+-.kpi {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 10px;
+-  padding: 18px 18px 16px;
+-  background: var(--surface);
+-  border: 1px solid var(--line);
+-  border-radius: var(--border-radius-base);
+-  box-shadow: var(--shadow-sm);
+-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+-}
+-
+-.kpi:hover {
+-  transform: translateY(-2px);
+-  box-shadow: var(--shadow-base);
+-}
+-
+-.kpi-top {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-}
+-
+-.kpi-label {
+-  font-size: 11.5px;
+-  color: var(--text-secondary);
+-}
+-
+-.kpi-index {
+-  font-size: 9px;
+-  letter-spacing: 0.1em;
+-  color: var(--text-faint);
+-}
+-
+-.kpi-value {
+-  font-size: 34px;
+-  font-weight: 700;
+-  line-height: 1;
+-  letter-spacing: -0.03em;
+-}
+-
+-.kpi-note {
+-  font-size: 10.5px;
+-  color: var(--text-faint);
+-}
+-
+ .chart-grid {
+   display: grid;
+   grid-template-columns: 1fr 1fr;
+@@ -512,10 +402,6 @@ function openProject(id) {
+   color: var(--text-faint);
+ }
+ 
+-.table-wrap {
+-  padding: 0 20px 8px;
+-}
+-
+ .grade-body {
+   display: grid;
+   grid-template-columns: 220px 1fr;
+@@ -589,80 +475,6 @@ function openProject(id) {
+   flex-shrink: 0;
+ }
+ 
+-.project-link {
+-  border: none;
+-  background: transparent;
+-  padding: 0;
+-  font-size: 13px;
+-  font-weight: 600;
+-  color: var(--text-primary);
+-  cursor: pointer;
+-  text-align: left;
+-}
+-
+-.project-link:hover {
+-  color: var(--jade-600);
+-}
+-
+-.risk-score {
+-  font-size: 15px;
+-  font-weight: 700;
+-}
+-
+-.risk-cards {
+-  display: none;
+-  list-style: none;
+-  margin: 0;
+-  padding: 0 16px 16px;
+-}
+-
+-.risk-card-hit {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 6px;
+-  width: 100%;
+-  padding: 12px 14px;
+-  border: 1px solid var(--line-soft);
+-  border-radius: var(--border-radius-base);
+-  background: var(--surface);
+-  text-align: left;
+-  cursor: pointer;
+-  transition: border-color 0.2s ease, background 0.2s ease;
+-}
+-
+-.risk-card-hit:hover {
+-  border-color: var(--jade-300);
+-  background: var(--surface-soft);
+-}
+-
+-.risk-card-hit:focus-visible {
+-  outline: 2px solid var(--jade-500);
+-  outline-offset: 2px;
+-}
+-
+-.risk-card-title {
+-  font-size: 13px;
+-  font-weight: 600;
+-  line-height: 1.45;
+-  color: var(--text-primary);
+-}
+-
+-.risk-card-meta {
+-  display: flex;
+-  align-items: center;
+-  justify-content: space-between;
+-  gap: 10px;
+-  font-size: 11.5px;
+-  color: var(--text-secondary);
+-}
+-
+-.risk-card-empty {
+-  padding: 16px;
+-  font-size: 12px;
+-  color: var(--text-faint);
+-  text-align: center;
+-}
+-
+ @media (max-width: 1100px) {
+   .kpi-grid {
+     grid-template-columns: repeat(2, 1fr);
+@@ -697,33 +509,7 @@ function openProject(id) {
+   }
+ }
+ 
+-@media (max-width: 768px) {
+-  .table-wrap {
+-    display: none;
+-  }
+-
+-  .risk-cards {
+-    display: flex;
+-    flex-direction: column;
+-    gap: 10px;
+-  }
+-}
+-
+ @media (max-width: 640px) {
+-  .kpi-grid {
+-    gap: 10px;
+-    margin-bottom: 12px;
+-  }
+-
+-  .kpi {
+-    padding: 14px;
+-    gap: 8px;
+-  }
+-
+-  .kpi-value {
+-    font-size: 28px;
+-  }
+-
+   .chart-grid {
+     gap: 12px;
+     margin-bottom: 12px;
+diff --git a/src/features/dashboard/components/HighRiskProjects.vue b/src/features/dashboard/components/HighRiskProjects.vue
+new file mode 100644
+index 0000000..47f6816
+--- /dev/null
++++ b/src/features/dashboard/components/HighRiskProjects.vue
+@@ -0,0 +1,164 @@
++<script setup>
++// ── 数据看板 · 高风险项目 TOP 5 ──
++import { RISK_LEVEL } from '@/shared/types/dict.js'
++
++defineProps({
++  projects: { type: Array, default: () => [] },
++})
++
++const emit = defineEmits(['select'])
++
++function riskColor(level) {
++  return RISK_LEVEL[level].color
++}
++</script>
++
++<template>
++  <section class="panel">
++    <div class="panel-head">
++      <div class="panel-title">
++        <h2 class="section-title">高风险项目</h2>
++        <span class="panel-count num">TOP 5</span>
++      </div>
++      <span class="panel-note">按风险分倒序</span>
++    </div>
++    <div class="table-wrap">
++      <el-table :data="projects" empty-text="暂无项目">
++        <el-table-column label="项目" min-width="300">
++          <template #default="{ row }">
++            <button type="button" class="project-link" @click="emit('select', row.projectId)">
++              {{ row.title }}
++            </button>
++          </template>
++        </el-table-column>
++        <el-table-column prop="student" label="学生" width="130" />
++        <el-table-column label="风险分" width="120">
++          <template #default="{ row }">
++            <span class="risk-score num" :style="{ color: riskColor(row.level) }">
++              {{ row.score }}
++            </span>
++          </template>
++        </el-table-column>
++        <el-table-column label="等级" width="110">
++          <template #default="{ row }">
++            <el-tag :type="RISK_LEVEL[row.level].elType" effect="light">{{ row.levelLabel }}</el-tag>
++          </template>
++        </el-table-column>
++        <el-table-column label="" width="90" align="right">
++          <template #default="{ row }">
++            <el-button link type="primary" size="small" @click="emit('select', row.projectId)">
++              查看 →
++            </el-button>
++          </template>
++        </el-table-column>
++      </el-table>
++    </div>
++
++    <ul class="risk-cards">
++      <li v-for="row in projects" :key="row.projectId" class="risk-card">
++        <button type="button" class="risk-card-hit" @click="emit('select', row.projectId)">
++          <span class="risk-card-title">{{ row.title }}</span>
++          <span class="risk-card-meta">
++            <span>{{ row.student || '—' }}</span>
++            <span class="risk-score num" :style="{ color: riskColor(row.level) }">
++              {{ row.score }} · {{ row.levelLabel }}
++            </span>
++          </span>
++        </button>
++      </li>
++      <li v-if="!projects.length" class="risk-card-empty">暂无高风险项目</li>
++    </ul>
++  </section>
++</template>
++
++<style scoped>
++.table-wrap {
++  padding: 0 20px 8px;
++}
++
++.project-link {
++  border: none;
++  background: transparent;
++  padding: 0;
++  font-size: 13px;
++  font-weight: 600;
++  color: var(--text-primary);
++  cursor: pointer;
++  text-align: left;
++}
++
++.project-link:hover {
++  color: var(--jade-600);
++}
++
++.risk-score {
++  font-size: 15px;
++  font-weight: 700;
++}
++
++.risk-cards {
++  display: none;
++  list-style: none;
++  margin: 0;
++  padding: 0 16px 16px;
++}
++
++.risk-card-hit {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  width: 100%;
++  padding: 12px 14px;
++  border: 1px solid var(--line-soft);
++  border-radius: var(--border-radius-base);
++  background: var(--surface);
++  text-align: left;
++  cursor: pointer;
++  transition: border-color 0.2s ease, background 0.2s ease;
++}
++
++.risk-card-hit:hover {
++  border-color: var(--jade-300);
++  background: var(--surface-soft);
++}
++
++.risk-card-hit:focus-visible {
++  outline: 2px solid var(--jade-500);
++  outline-offset: 2px;
++}
++
++.risk-card-title {
++  font-size: 13px;
++  font-weight: 600;
++  line-height: 1.45;
++  color: var(--text-primary);
++}
++
++.risk-card-meta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  font-size: 11.5px;
++  color: var(--text-secondary);
++}
++
++.risk-card-empty {
++  padding: 16px;
++  font-size: 12px;
++  color: var(--text-faint);
++  text-align: center;
++}
++
++@media (max-width: 768px) {
++  .table-wrap {
++    display: none;
++  }
++
++  .risk-cards {
++    display: flex;
++    flex-direction: column;
++    gap: 10px;
++  }
++}
++</style>
+diff --git a/src/features/dashboard/components/KpiGrid.vue b/src/features/dashboard/components/KpiGrid.vue
+new file mode 100644
+index 0000000..1be1b20
+--- /dev/null
++++ b/src/features/dashboard/components/KpiGrid.vue
+@@ -0,0 +1,92 @@
++<script setup>
++// ── 数据看板 · 核心指标卡 ──
++import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
++
++defineProps({
++  stats: { type: Array, default: () => [] },
++})
++</script>
++
++<template>
++  <div class="kpi-grid">
++    <article v-for="item in stats" :key="item.label" class="kpi">
++      <div class="kpi-top">
++        <span class="kpi-label">{{ item.label }}</span>
++        <span class="kpi-index num">{{ item.index }}</span>
++      </div>
++      <strong class="kpi-value num"><AnimatedNumber :value="item.value" /></strong>
++      <span class="kpi-note">{{ item.note }}</span>
++    </article>
++  </div>
++</template>
++
++<style scoped>
++.kpi-grid {
++  display: grid;
++  grid-template-columns: repeat(5, minmax(0, 1fr));
++  gap: 12px;
++  margin-bottom: 16px;
++}
++
++.kpi {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++  padding: 18px 18px 16px;
++  background: var(--surface);
++  border: 1px solid var(--line);
++  border-radius: var(--border-radius-base);
++  box-shadow: var(--shadow-sm);
++  transition: transform 0.2s ease, box-shadow 0.2s ease;
++}
++
++.kpi:hover {
++  transform: translateY(-2px);
++  box-shadow: var(--shadow-base);
++}
++
++.kpi-top {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++}
++
++.kpi-label {
++  font-size: 11.5px;
++  color: var(--text-secondary);
++}
++
++.kpi-index {
++  font-size: 9px;
++  letter-spacing: 0.1em;
++  color: var(--text-faint);
++}
++
++.kpi-value {
++  font-size: 34px;
++  font-weight: 700;
++  line-height: 1;
++  letter-spacing: -0.03em;
++}
++
++.kpi-note {
++  font-size: 10.5px;
++  color: var(--text-faint);
++}
++
++@media (max-width: 640px) {
++  .kpi-grid {
++    gap: 10px;
++    margin-bottom: 12px;
++  }
++
++  .kpi {
++    padding: 14px;
++    gap: 8px;
++  }
++
++  .kpi-value {
++    font-size: 28px;
++  }
++}
++</style>
+diff --git a/src/features/project/ProjectDetailView.vue b/src/features/project/ProjectDetailView.vue
+index 34bc738..4bb87e1 100644
+--- a/src/features/project/ProjectDetailView.vue
++++ b/src/features/project/ProjectDetailView.vue
+@@ -11,11 +11,12 @@ import {
+   submitMilestone,
+   uploadProjectDocument,
+ } from '@/shared/api/project.js'
+-import { PHASE_NEXT, PHASE_STEPS, PROJECT_PHASE, PROJECT_STATUS } from '@/shared/types/dict.js'
++import { PROJECT_PHASE } from '@/shared/types/dict.js'
+ import { formatDate } from '@/shared/utils/format.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import MilestoneList from './components/MilestoneList.vue'
++import ProjectHero from './components/ProjectHero.vue'
+ import DocumentPanel from './components/DocumentPanel.vue'
+ import ProjectRiskPanel from './components/ProjectRiskPanel.vue'
+ import ProjectNextAction from './components/ProjectNextAction.vue'
+@@ -54,10 +55,6 @@ async function loadProject() {
+ 
+ onMounted(loadProject)
+ 
+-const phaseIndex = computed(() =>
+-  project.value ? PHASE_STEPS.indexOf(project.value.currentPhase) : 0,
+-)
+-const nextPhase = computed(() => (project.value ? PHASE_NEXT[project.value.currentPhase] : null))
+ const risk = computed(() => project.value?.risk || null)
+ 
+ const tabs = [
+@@ -141,11 +138,11 @@ async function submitReview() {
+ }
+ 
+ // ── 阶段推进 ──
+-async function handleAdvancePhase() {
+-  if (!nextPhase.value) return
++async function handleAdvancePhase(phase) {
++  if (!phase) return
+   try {
+     await ElMessageBox.confirm(
+-      `确认将项目推进到「${PROJECT_PHASE[nextPhase.value].label}」？阶段只能逐级推进。`,
++      `确认将项目推进到「${PROJECT_PHASE[phase].label}」？阶段只能逐级推进。`,
+       '推进阶段',
+       { type: 'warning' },
+     )
+@@ -153,7 +150,7 @@ async function handleAdvancePhase() {
+     return
+   }
+   try {
+-    await advanceProjectPhase(project.value.id, nextPhase.value)
++    await advanceProjectPhase(project.value.id, phase)
+     ElMessage.success('阶段已推进')
+     loadProject()
+   } catch (error) {
+@@ -205,59 +202,11 @@ onUnmounted(() => {
+     <template v-if="project">
+       <button type="button" class="back" @click="goBack">← 返回项目列表</button>
+ 
+-      <section class="hero">
+-        <div class="hero-head">
+-          <div class="hero-copy">
+-            <p class="eyebrow">PROJECT / {{ PROJECT_PHASE[project.currentPhase].label }}</p>
+-            <h1 class="hero-title">{{ project.title }}</h1>
+-            <p class="hero-desc">{{ project.topic?.description || '暂无课题简介' }}</p>
+-          </div>
+-          <div class="hero-side">
+-            <el-tag :type="PROJECT_STATUS[project.status].elType" effect="light" size="large">
+-              {{ PROJECT_STATUS[project.status].label }}
+-            </el-tag>
+-            <el-button
+-              v-if="auth.canManage && nextPhase"
+-              type="primary"
+-              size="small"
+-              @click="handleAdvancePhase"
+-            >
+-              推进到{{ PROJECT_PHASE[nextPhase].label }}
+-            </el-button>
+-          </div>
+-        </div>
+-
+-        <div class="meta-row">
+-          <div class="meta">
+-            <span class="meta-label">学生</span>
+-            <span class="meta-value">
+-              {{ project.student.name }} · {{ project.student.studentNo || '未填写学号' }}
+-            </span>
+-          </div>
+-          <div class="meta">
+-            <span class="meta-label">导师</span>
+-            <span class="meta-value">{{ project.advisor.name }}</span>
+-          </div>
+-          <div class="meta">
+-            <span class="meta-label">立项</span>
+-            <span class="meta-value num">{{
+-              formatDate(project.startDate || project.createdAt)
+-            }}</span>
+-          </div>
+-          <div class="meta">
+-            <span class="meta-label">阶段</span>
+-            <span class="meta-value">{{ PROJECT_PHASE[project.currentPhase].label }}</span>
+-          </div>
+-        </div>
+-
+-        <el-steps :active="phaseIndex" finish-status="success" align-center class="steps">
+-          <el-step
+-            v-for="phase in PHASE_STEPS"
+-            :key="phase"
+-            :title="PROJECT_PHASE[phase].label"
+-          />
+-        </el-steps>
+-      </section>
++      <ProjectHero
++        :project="project"
++        :can-manage="auth.canManage"
++        @advance="handleAdvancePhase"
++      />
+ 
+       <ProjectNextAction :project="project" @go="activeTab = $event" />
+ 
+@@ -433,75 +382,6 @@ onUnmounted(() => {
+   color: var(--jade-600);
+ }
+ 
+-.hero {
+-  padding: 26px 28px 20px;
+-  background: var(--surface);
+-  border: 1px solid var(--line);
+-  border-radius: var(--border-radius-base);
+-  box-shadow: var(--shadow-sm);
+-}
+-
+-.hero-head {
+-  display: flex;
+-  align-items: flex-start;
+-  justify-content: space-between;
+-  gap: 24px;
+-}
+-
+-.hero-title {
+-  margin: 0;
+-  font-size: 26px;
+-  font-weight: 650;
+-  letter-spacing: -0.015em;
+-}
+-
+-.hero-desc {
+-  max-width: 720px;
+-  margin: 10px 0 0;
+-  font-size: 12.5px;
+-  line-height: 1.8;
+-  color: var(--text-secondary);
+-}
+-
+-.hero-side {
+-  display: flex;
+-  align-items: center;
+-  gap: 10px;
+-  flex-shrink: 0;
+-  padding-top: 6px;
+-}
+-
+-.meta-row {
+-  display: flex;
+-  flex-wrap: wrap;
+-  gap: 40px;
+-  margin-top: 22px;
+-  padding: 16px 0;
+-  border-top: 1px solid var(--line-soft);
+-}
+-
+-.meta {
+-  display: flex;
+-  flex-direction: column;
+-  gap: 4px;
+-}
+-
+-.meta-label {
+-  font-family: var(--font-mono);
+-  font-size: 9px;
+-  letter-spacing: 0.16em;
+-  color: var(--text-faint);
+-}
+-
+-.meta-value {
+-  font-size: 12.5px;
+-  color: var(--text-primary);
+-}
+-
+-.steps {
+-  margin-top: 8px;
+-}
+-
+ .tabs {
+   display: flex;
+   gap: 2px;
+@@ -626,14 +506,6 @@ onUnmounted(() => {
+ }
+ 
+ @media (max-width: 768px) {
+-  .hero-head {
+-    flex-direction: column;
+-  }
+-
+-  .meta-row {
+-    gap: 20px;
+-  }
+-
+   .tabs {
+     flex-wrap: wrap;
+     /* 给右下角 AI 悬浮球留出安全区，避免遮住页签文字 */
+@@ -649,16 +521,5 @@ onUnmounted(() => {
+   .back {
+     padding: 12px 0;
+   }
+-
+-  .steps :deep(.el-step__title) {
+-    font-size: 11px;
+-    line-height: 1.4;
+-  }
+-
+-  .steps :deep(.el-step__icon) {
+-    width: 22px;
+-    height: 22px;
+-    font-size: 11px;
+-  }
+ }
+ </style>
+diff --git a/src/features/project/components/GradeEntryDialog.vue b/src/features/project/components/GradeEntryDialog.vue
+new file mode 100644
+index 0000000..ea54def
+--- /dev/null
++++ b/src/features/project/components/GradeEntryDialog.vue
+@@ -0,0 +1,258 @@
++<script setup>
++// ── 项目详情 · 成绩录入弹窗 ──
++import { computed, reactive, ref, watch } from 'vue'
++import { ElMessage } from 'element-plus'
++import { saveGrade } from '@/shared/api/project.js'
++import {
++  GRADE_WEIGHTS,
++  PLAGIARISM_THRESHOLDS,
++  computeFinalScore,
++  gradeLevel,
++  plagiarismTone,
++} from '@rules/grading.js'
++
++const props = defineProps({
++  modelValue: { type: Boolean, default: false },
++  projectId: { type: String, required: true },
++  grade: { type: Object, default: null },
++})
++
++const emit = defineEmits(['update:modelValue', 'saved'])
++
++const saving = ref(false)
++const form = reactive({
++  advisorScore: null,
++  reviewerScore: null,
++  defenseScore: null,
++  plagiarismRate: null,
++  defenseGroup: '',
++  defenseLocation: '',
++  defenseAt: '',
++})
++
++function fillForm() {
++  form.advisorScore = props.grade?.advisorScore ?? null
++  form.reviewerScore = props.grade?.reviewerScore ?? null
++  form.defenseScore = props.grade?.defenseScore ?? null
++  form.plagiarismRate = props.grade?.plagiarismRate ?? null
++  form.defenseGroup = props.grade?.defenseGroup || ''
++  form.defenseLocation = props.grade?.defenseLocation || ''
++  form.defenseAt = props.grade?.defenseAt
++    ? new Date(props.grade.defenseAt).toISOString().slice(0, 19)
++    : ''
++}
++
++watch(
++  () => props.modelValue,
++  (visible) => {
++    if (visible) fillForm()
++  },
++)
++
++const weights = {
++  advisor: `${GRADE_WEIGHTS.advisor * 100}%`,
++  reviewer: `${GRADE_WEIGHTS.reviewer * 100}%`,
++  defense: `${GRADE_WEIGHTS.defense * 100}%`,
++}
++
++const previewFinal = computed(() =>
++  computeFinalScore({
++    advisorScore: form.advisorScore,
++    reviewerScore: form.reviewerScore,
++    defenseScore: form.defenseScore,
++  }),
++)
++
++const previewLevel = computed(() => gradeLevel(previewFinal.value) || '')
++
++const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
++const formPlagiarismHint = computed(() => {
++  if (formPlagiarismTone.value === 'danger') {
++    return `超过 ${PLAGIARISM_THRESHOLDS.danger}%，通常需要整改后重新查重`
++  }
++  if (formPlagiarismTone.value === 'warning') {
++    return `超过 ${PLAGIARISM_THRESHOLDS.warn}%，请确认是否在学校允许范围内`
++  }
++  return ''
++})
++
++async function submit() {
++  const { advisorScore, reviewerScore, defenseScore } = form
++  if (advisorScore === null || reviewerScore === null || defenseScore === null) {
++    ElMessage.warning('请先填写导师、评阅、答辩三项评分')
++    return
++  }
++  const invalid = [advisorScore, reviewerScore, defenseScore].some(
++    (score) => score < 0 || score > 100,
++  )
++  if (invalid) {
++    ElMessage.warning('评分需在 0 - 100 之间')
++    return
++  }
++  saving.value = true
++  try {
++    await saveGrade(props.projectId, {
++      advisorScore,
++      reviewerScore,
++      defenseScore,
++      plagiarismRate: form.plagiarismRate,
++      defenseGroup: form.defenseGroup,
++      defenseLocation: form.defenseLocation,
++      defenseAt: form.defenseAt || null,
++    })
++    ElMessage.success('成绩已保存')
++    emit('update:modelValue', false)
++    emit('saved')
++  } catch (error) {
++    ElMessage.error(error.message)
++  } finally {
++    saving.value = false
++  }
++}
++</script>
++
++<template>
++  <el-dialog
++    :model-value="modelValue"
++    title="录入评阅与成绩"
++    width="680px"
++    @update:model-value="emit('update:modelValue', $event)"
++  >
++    <el-form label-position="top">
++      <div class="form-grid cols-3">
++        <el-form-item :label="`导师评分（${weights.advisor}）`">
++          <el-input-number
++            v-model="form.advisorScore"
++            :min="0"
++            :max="100"
++            :precision="1"
++            controls-position="right"
++          />
++        </el-form-item>
++        <el-form-item :label="`评阅评分（${weights.reviewer}）`">
++          <el-input-number
++            v-model="form.reviewerScore"
++            :min="0"
++            :max="100"
++            :precision="1"
++            controls-position="right"
++          />
++        </el-form-item>
++        <el-form-item :label="`答辩评分（${weights.defense}）`">
++          <el-input-number
++            v-model="form.defenseScore"
++            :min="0"
++            :max="100"
++            :precision="1"
++            controls-position="right"
++          />
++        </el-form-item>
++      </div>
++
++      <div class="preview">
++        <span class="preview-label">自动计算总评</span>
++        <span class="preview-value num">{{ previewFinal ?? '—' }}</span>
++        <span class="preview-level">{{ previewLevel || '三项齐全后计算' }}</span>
++      </div>
++
++      <div class="form-grid">
++        <el-form-item label="查重率（%）">
++          <el-input-number
++            v-model="form.plagiarismRate"
++            :min="0"
++            :max="100"
++            :precision="1"
++            controls-position="right"
++          />
++        </el-form-item>
++        <el-form-item label="答辩时间">
++          <el-date-picker
++            v-model="form.defenseAt"
++            type="datetime"
++            value-format="YYYY-MM-DDTHH:mm:ss"
++            placeholder="选择答辩时间"
++          />
++        </el-form-item>
++      </div>
++      <p v-if="formPlagiarismHint" class="plagiarism-hint" :class="formPlagiarismTone">
++        {{ formPlagiarismHint }}
++      </p>
++
++      <div class="form-grid">
++        <el-form-item label="答辩组">
++          <el-input v-model="form.defenseGroup" maxlength="40" />
++        </el-form-item>
++        <el-form-item label="答辩地点">
++          <el-input v-model="form.defenseLocation" maxlength="60" />
++        </el-form-item>
++      </div>
++    </el-form>
++    <template #footer>
++      <el-button @click="emit('update:modelValue', false)">取消</el-button>
++      <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
++    </template>
++  </el-dialog>
++</template>
++
++<style scoped>
++.form-grid {
++  display: grid;
++  grid-template-columns: 1fr 1fr;
++  gap: 12px;
++}
++
++.form-grid.cols-3 {
++  grid-template-columns: repeat(3, 1fr);
++}
++
++.preview {
++  display: flex;
++  align-items: baseline;
++  gap: 12px;
++  margin: 0 0 18px;
++  padding: 12px 14px;
++  background: var(--surface-soft);
++  border: 1px solid var(--line-soft);
++  border-radius: 4px;
++}
++
++.preview-label {
++  font-family: var(--font-mono);
++  font-size: 10px;
++  letter-spacing: 0.12em;
++  color: var(--text-faint);
++}
++
++.preview-value {
++  font-size: 24px;
++  font-weight: 700;
++  color: var(--jade-700);
++}
++
++.preview-level {
++  font-size: 11.5px;
++  color: var(--text-secondary);
++}
++
++.plagiarism-hint {
++  margin: -4px 0 14px;
++  font-size: 11px;
++  line-height: 1.5;
++  color: var(--text-faint);
++}
++
++.plagiarism-hint.warning {
++  color: var(--amber-600);
++}
++
++.plagiarism-hint.danger {
++  color: var(--clay-600);
++}
++
++@media (max-width: 900px) {
++  .form-grid,
++  .form-grid.cols-3 {
++    grid-template-columns: 1fr;
++  }
++}
++</style>
+diff --git a/src/features/project/components/GradePanel.vue b/src/features/project/components/GradePanel.vue
+index be1b9f0..56fa49b 100644
+--- a/src/features/project/components/GradePanel.vue
++++ b/src/features/project/components/GradePanel.vue
+@@ -1,24 +1,19 @@
+ <script setup>
+ // ── 项目详情 · 合规检查与评阅成绩 ──
+-import { computed, onMounted, reactive, ref, watch } from 'vue'
++import { computed, onMounted, ref, watch } from 'vue'
+ import { ElMessage, ElMessageBox } from 'element-plus'
+ import {
+   fetchCompliance,
+   fetchGrade,
+   publishGrade,
+-  saveGrade,
+ } from '@/shared/api/project.js'
+ import { aiAssist } from '@/shared/api/ai.js'
+ import { formatDateTime } from '@/shared/utils/format.js'
+-import {
+-  PLAGIARISM_THRESHOLDS,
+-  computeFinalScore,
+-  gradeLevel,
+-  plagiarismTone,
+-} from '@rules/grading.js'
++import { plagiarismTone } from '@rules/grading.js'
+ import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
++import GradeEntryDialog from './GradeEntryDialog.vue'
+ 
+ const props = defineProps({
+   projectId: { type: String, required: true },
+@@ -63,75 +58,12 @@ const complianceTagType = computed(() => {
+ 
+ // ── 成绩编辑 ──
+ const editVisible = ref(false)
+-const saving = ref(false)
+ const publishing = ref(false)
+-const form = reactive({
+-  advisorScore: null,
+-  reviewerScore: null,
+-  defenseScore: null,
+-  plagiarismRate: null,
+-  defenseGroup: '',
+-  defenseLocation: '',
+-  defenseAt: '',
+-})
+ 
+ function openEdit() {
+-  form.advisorScore = grade.value?.advisorScore ?? null
+-  form.reviewerScore = grade.value?.reviewerScore ?? null
+-  form.defenseScore = grade.value?.defenseScore ?? null
+-  form.plagiarismRate = grade.value?.plagiarismRate ?? null
+-  form.defenseGroup = grade.value?.defenseGroup || ''
+-  form.defenseLocation = grade.value?.defenseLocation || ''
+-  form.defenseAt = grade.value?.defenseAt
+-    ? new Date(grade.value.defenseAt).toISOString().slice(0, 19)
+-    : ''
+   editVisible.value = true
+ }
+ 
+-const previewFinal = computed(() =>
+-  computeFinalScore({
+-    advisorScore: form.advisorScore,
+-    reviewerScore: form.reviewerScore,
+-    defenseScore: form.defenseScore,
+-  }),
+-)
+-
+-const previewLevel = computed(() => gradeLevel(previewFinal.value) || '')
+-
+-async function submitGrade() {
+-  const { advisorScore, reviewerScore, defenseScore } = form
+-  if (advisorScore === null || reviewerScore === null || defenseScore === null) {
+-    ElMessage.warning('请先填写导师、评阅、答辩三项评分')
+-    return
+-  }
+-  const invalid = [advisorScore, reviewerScore, defenseScore].some(
+-    (score) => score < 0 || score > 100,
+-  )
+-  if (invalid) {
+-    ElMessage.warning('评分需在 0 - 100 之间')
+-    return
+-  }
+-  saving.value = true
+-  try {
+-    grade.value = await saveGrade(props.projectId, {
+-      advisorScore: form.advisorScore,
+-      reviewerScore: form.reviewerScore,
+-      defenseScore: form.defenseScore,
+-      plagiarismRate: form.plagiarismRate,
+-      defenseGroup: form.defenseGroup,
+-      defenseLocation: form.defenseLocation,
+-      defenseAt: form.defenseAt || null,
+-    })
+-    ElMessage.success('成绩已保存')
+-    editVisible.value = false
+-    loadData()
+-  } catch (error) {
+-    ElMessage.error(error.message)
+-  } finally {
+-    saving.value = false
+-  }
+-}
+-
+ async function handlePublish() {
+   try {
+     await ElMessageBox.confirm('发布后学生可见成绩，且不能再修改，确认发布？', '发布成绩', {
+@@ -162,17 +94,6 @@ const plagiarismHint = computed(() => {
+   return ''
+ })
+ 
+-const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
+-const formPlagiarismHint = computed(() => {
+-  if (formPlagiarismTone.value === 'danger') {
+-    return `超过 ${PLAGIARISM_THRESHOLDS.danger}%，通常需要整改后重新查重`
+-  }
+-  if (formPlagiarismTone.value === 'warning') {
+-    return `超过 ${PLAGIARISM_THRESHOLDS.warn}%，请确认是否在学校允许范围内`
+-  }
+-  return ''
+-})
+-
+ // ── AI 合规建议 ──
+ const aiVisible = ref(false)
+ const aiLoading = ref(false)
+@@ -325,57 +246,12 @@ async function generateAdvice() {
+       </template>
+     </el-dialog>
+ 
+-    <el-dialog v-model="editVisible" title="录入评阅与成绩" width="680px">
+-      <el-form label-position="top">
+-        <div class="form-grid cols-3">
+-          <el-form-item label="导师评分（30%）">
+-            <el-input-number v-model="form.advisorScore" :min="0" :max="100" :precision="1" controls-position="right" />
+-          </el-form-item>
+-          <el-form-item label="评阅评分（30%）">
+-            <el-input-number v-model="form.reviewerScore" :min="0" :max="100" :precision="1" controls-position="right" />
+-          </el-form-item>
+-          <el-form-item label="答辩评分（40%）">
+-            <el-input-number v-model="form.defenseScore" :min="0" :max="100" :precision="1" controls-position="right" />
+-          </el-form-item>
+-        </div>
+-
+-        <div class="preview">
+-          <span class="preview-label">自动计算总评</span>
+-          <span class="preview-value num">{{ previewFinal ?? '—' }}</span>
+-          <span class="preview-level">{{ previewLevel || '三项齐全后计算' }}</span>
+-        </div>
+-
+-        <div class="form-grid">
+-          <el-form-item label="查重率（%）">
+-            <el-input-number v-model="form.plagiarismRate" :min="0" :max="100" :precision="1" controls-position="right" />
+-          </el-form-item>
+-          <el-form-item label="答辩时间">
+-            <el-date-picker
+-              v-model="form.defenseAt"
+-              type="datetime"
+-              value-format="YYYY-MM-DDTHH:mm:ss"
+-              placeholder="选择答辩时间"
+-            />
+-          </el-form-item>
+-        </div>
+-        <p v-if="formPlagiarismHint" class="plagiarism-hint" :class="formPlagiarismTone">
+-          {{ formPlagiarismHint }}
+-        </p>
+-
+-        <div class="form-grid">
+-          <el-form-item label="答辩组">
+-            <el-input v-model="form.defenseGroup" maxlength="40" />
+-          </el-form-item>
+-          <el-form-item label="答辩地点">
+-            <el-input v-model="form.defenseLocation" maxlength="60" />
+-          </el-form-item>
+-        </div>
+-      </el-form>
+-      <template #footer>
+-        <el-button @click="editVisible = false">取消</el-button>
+-        <el-button type="primary" :loading="saving" @click="submitGrade">保存</el-button>
+-      </template>
+-    </el-dialog>
++    <GradeEntryDialog
++      v-model="editVisible"
++      :project-id="projectId"
++      :grade="grade"
++      @saved="loadData"
++    />
+   </div>
+ </template>
+ 
+@@ -571,45 +447,6 @@ async function generateAdvice() {
+   color: var(--text-primary);
+ }
+ 
+-.form-grid {
+-  display: grid;
+-  grid-template-columns: 1fr 1fr;
+-  gap: 12px;
+-}
+-
+-.form-grid.cols-3 {
+-  grid-template-columns: repeat(3, 1fr);
+-}
+-
+-.preview {
+-  display: flex;
+-  align-items: baseline;
+-  gap: 12px;
+-  margin: 0 0 18px;
+-  padding: 12px 14px;
+-  background: var(--surface-soft);
+-  border: 1px solid var(--line-soft);
+-  border-radius: 4px;
+-}
+-
+-.preview-label {
+-  font-family: var(--font-mono);
+-  font-size: 10px;
+-  letter-spacing: 0.12em;
+-  color: var(--text-faint);
+-}
+-
+-.preview-value {
+-  font-size: 24px;
+-  font-weight: 700;
+-  color: var(--jade-700);
+-}
+-
+-.preview-level {
+-  font-size: 11.5px;
+-  color: var(--text-secondary);
+-}
+-
+ .plagiarism-alert {
+   display: flex;
+   align-items: center;
+@@ -644,21 +481,6 @@ async function generateAdvice() {
+   flex-shrink: 0;
+ }
+ 
+-.plagiarism-hint {
+-  margin: -4px 0 14px;
+-  font-size: 11px;
+-  line-height: 1.5;
+-  color: var(--text-faint);
+-}
+-
+-.plagiarism-hint.warning {
+-  color: var(--amber-600);
+-}
+-
+-.plagiarism-hint.danger {
+-  color: var(--clay-600);
+-}
+-
+ .grade-facts dd.warning {
+   color: var(--amber-600);
+ }
+@@ -680,10 +502,5 @@ async function generateAdvice() {
+   .grade-facts {
+     grid-template-columns: 1fr;
+   }
+-
+-  .form-grid,
+-  .form-grid.cols-3 {
+-    grid-template-columns: 1fr;
+-  }
+ }
+ </style>
+diff --git a/src/features/project/components/ProjectHero.vue b/src/features/project/components/ProjectHero.vue
+new file mode 100644
+index 0000000..0368779
+--- /dev/null
++++ b/src/features/project/components/ProjectHero.vue
+@@ -0,0 +1,162 @@
++<script setup>
++// ── 项目详情 · 顶部概览与阶段步骤条 ──
++import { computed } from 'vue'
++import { PHASE_NEXT, PHASE_STEPS, PROJECT_PHASE, PROJECT_STATUS } from '@/shared/types/dict.js'
++import { formatDate } from '@/shared/utils/format.js'
++
++const props = defineProps({
++  project: { type: Object, required: true },
++  canManage: { type: Boolean, default: false },
++})
++
++const emit = defineEmits(['advance'])
++
++const phaseIndex = computed(() => PHASE_STEPS.indexOf(props.project.currentPhase))
++const nextPhase = computed(() => PHASE_NEXT[props.project.currentPhase])
++</script>
++
++<template>
++  <section class="hero">
++    <div class="hero-head">
++      <div class="hero-copy">
++        <p class="eyebrow">PROJECT / {{ PROJECT_PHASE[project.currentPhase].label }}</p>
++        <h1 class="hero-title">{{ project.title }}</h1>
++        <p class="hero-desc">{{ project.topic?.description || '暂无课题简介' }}</p>
++      </div>
++      <div class="hero-side">
++        <el-tag :type="PROJECT_STATUS[project.status].elType" effect="light" size="large">
++          {{ PROJECT_STATUS[project.status].label }}
++        </el-tag>
++        <el-button
++          v-if="canManage && nextPhase"
++          type="primary"
++          size="small"
++          @click="emit('advance', nextPhase)"
++        >
++          推进到{{ PROJECT_PHASE[nextPhase].label }}
++        </el-button>
++      </div>
++    </div>
++
++    <div class="meta-row">
++      <div class="meta">
++        <span class="meta-label">学生</span>
++        <span class="meta-value">
++          {{ project.student.name }} · {{ project.student.studentNo || '未填写学号' }}
++        </span>
++      </div>
++      <div class="meta">
++        <span class="meta-label">导师</span>
++        <span class="meta-value">{{ project.advisor.name }}</span>
++      </div>
++      <div class="meta">
++        <span class="meta-label">立项</span>
++        <span class="meta-value num">{{ formatDate(project.startDate || project.createdAt) }}</span>
++      </div>
++      <div class="meta">
++        <span class="meta-label">阶段</span>
++        <span class="meta-value">{{ PROJECT_PHASE[project.currentPhase].label }}</span>
++      </div>
++    </div>
++
++    <el-steps :active="phaseIndex" finish-status="success" align-center class="steps">
++      <el-step
++        v-for="phase in PHASE_STEPS"
++        :key="phase"
++        :title="PROJECT_PHASE[phase].label"
++      />
++    </el-steps>
++  </section>
++</template>
++
++<style scoped>
++.hero {
++  padding: 26px 28px 20px;
++  background: var(--surface);
++  border: 1px solid var(--line);
++  border-radius: var(--border-radius-base);
++  box-shadow: var(--shadow-sm);
++}
++
++.hero-head {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 24px;
++}
++
++.hero-title {
++  margin: 0;
++  font-size: 26px;
++  font-weight: 650;
++  letter-spacing: -0.015em;
++}
++
++.hero-desc {
++  max-width: 720px;
++  margin: 10px 0 0;
++  font-size: 12.5px;
++  line-height: 1.8;
++  color: var(--text-secondary);
++}
++
++.hero-side {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  flex-shrink: 0;
++  padding-top: 6px;
++}
++
++.meta-row {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 40px;
++  margin-top: 22px;
++  padding: 16px 0;
++  border-top: 1px solid var(--line-soft);
++}
++
++.meta {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++}
++
++.meta-label {
++  font-family: var(--font-mono);
++  font-size: 9px;
++  letter-spacing: 0.16em;
++  color: var(--text-faint);
++}
++
++.meta-value {
++  font-size: 12.5px;
++  color: var(--text-primary);
++}
++
++.steps {
++  margin-top: 8px;
++}
++
++@media (max-width: 768px) {
++  .hero-head {
++    flex-direction: column;
++  }
++
++  .meta-row {
++    gap: 20px;
++  }
++
++  .steps :deep(.el-step__title) {
++    font-size: 11px;
++    line-height: 1.4;
++  }
++
++  .steps :deep(.el-step__icon) {
++    width: 22px;
++    height: 22px;
++    font-size: 11px;
++  }
++}
++</style>
+diff --git a/src/features/topic/TopicListView.vue b/src/features/topic/TopicListView.vue
+index 97455b4..7656fb4 100644
+--- a/src/features/topic/TopicListView.vue
++++ b/src/features/topic/TopicListView.vue
+@@ -1,15 +1,16 @@
+ <script setup>
+ // ── 课题中心：浏览 / 发布 / 申请 ──
+-import { computed, reactive, ref } from 'vue'
++import { computed, ref } from 'vue'
+ import { ElMessage } from 'element-plus'
+ import { Search } from '@element-plus/icons-vue'
+ import { useAuthStore } from '@/stores/auth.js'
+-import { applyTopic, createTopic, fetchTopicAdvisors, fetchTopics } from '@/shared/api/topic.js'
++import { applyTopic, fetchTopics } from '@/shared/api/topic.js'
+ import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
+ import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDate } from '@/shared/utils/format.js'
++import TopicCreateDialog from './components/TopicCreateDialog.vue'
+ 
+ const auth = useAuthStore()
+ 
+@@ -80,61 +81,9 @@ async function submitApply() {
+ 
+ // ── 导师 / 教务发布课题 ──
+ const createVisible = ref(false)
+-const createRef = ref(null)
+-const creating = ref(false)
+-const createForm = reactive({ title: '', description: '', capacity: 1, advisorId: '' })
+-const advisors = ref([])
+-const advisorsLoading = ref(false)
+ 
+-const createRules = {
+-  title: [{ required: true, message: '请输入课题名称', trigger: 'blur' }],
+-  description: [{ required: true, message: '请输入课题简介', trigger: 'blur' }],
+-  capacity: [{ required: true, message: '请设置名额', trigger: 'change' }],
+-  advisorId: [{ required: true, message: '请选择课题归属导师', trigger: 'change' }],
+-}
+-
+-async function openCreate() {
++function openCreate() {
+   createVisible.value = true
+-  createForm.advisorId = ''
+-  if (!auth.isAdmin) return
+-  advisorsLoading.value = true
+-  try {
+-    advisors.value = await fetchTopicAdvisors()
+-    if (advisors.value.length === 0) {
+-      ElMessage.warning('暂无可用导师，请先在用户管理中创建导师账号')
+-    }
+-  } catch (error) {
+-    ElMessage.error(error.message)
+-  } finally {
+-    advisorsLoading.value = false
+-  }
+-}
+-
+-async function submitCreate() {
+-  if (!createRef.value) return
+-  const valid = await createRef.value.validate().catch(() => false)
+-  if (!valid) return
+-
+-  creating.value = true
+-  try {
+-    await createTopic({
+-      title: createForm.title,
+-      description: createForm.description,
+-      capacity: createForm.capacity,
+-      ...(auth.isAdmin ? { advisorId: createForm.advisorId } : {}),
+-    })
+-    ElMessage.success('课题已发布')
+-    createVisible.value = false
+-    createForm.title = ''
+-    createForm.description = ''
+-    createForm.capacity = 1
+-    createForm.advisorId = ''
+-    handleReset()
+-  } catch (error) {
+-    ElMessage.error(error.message)
+-  } finally {
+-    creating.value = false
+-  }
+ }
+ 
+ function canApply(row) {
+@@ -387,45 +336,7 @@ function seatPercent(row) {
+       </template>
+     </el-dialog>
+ 
+-    <el-dialog v-model="createVisible" title="发布课题" width="560px">
+-      <el-form ref="createRef" :model="createForm" :rules="createRules" label-position="top">
+-        <el-form-item label="课题名称" prop="title">
+-          <el-input v-model="createForm.title" maxlength="80" show-word-limit />
+-        </el-form-item>
+-        <el-form-item label="课题简介" prop="description">
+-          <el-input
+-            v-model="createForm.description"
+-            type="textarea"
+-            :rows="4"
+-            maxlength="500"
+-            show-word-limit
+-            placeholder="研究内容、预期成果、对学生的要求"
+-          />
+-        </el-form-item>
+-        <el-form-item v-if="auth.isAdmin" label="归属导师" prop="advisorId">
+-          <el-select
+-            v-model="createForm.advisorId"
+-            :loading="advisorsLoading"
+-            placeholder="请选择课题归属导师"
+-            style="width: 100%"
+-          >
+-            <el-option
+-              v-for="advisor in advisors"
+-              :key="advisor.id"
+-              :label="advisor.department ? `${advisor.name} · ${advisor.department}` : advisor.name"
+-              :value="advisor.id"
+-            />
+-          </el-select>
+-        </el-form-item>
+-        <el-form-item label="名额" prop="capacity">
+-          <el-input-number v-model="createForm.capacity" :min="1" :max="5" />
+-        </el-form-item>
+-      </el-form>
+-      <template #footer>
+-        <el-button @click="createVisible = false">取消</el-button>
+-        <el-button type="primary" :loading="creating" @click="submitCreate">发布</el-button>
+-      </template>
+-    </el-dialog>
++    <TopicCreateDialog v-model="createVisible" @created="handleReset" />
+   </div>
+ </template>
+ 
+diff --git a/src/features/topic/components/TopicCreateDialog.vue b/src/features/topic/components/TopicCreateDialog.vue
+new file mode 100644
+index 0000000..6f928fe
+--- /dev/null
++++ b/src/features/topic/components/TopicCreateDialog.vue
+@@ -0,0 +1,128 @@
++<script setup>
++// ── 课题中心 · 发布课题弹窗 ──
++import { reactive, ref, watch } from 'vue'
++import { ElMessage } from 'element-plus'
++import { createTopic, fetchTopicAdvisors } from '@/shared/api/topic.js'
++import { useAuthStore } from '@/stores/auth.js'
++
++const props = defineProps({
++  modelValue: { type: Boolean, default: false },
++})
++
++const emit = defineEmits(['update:modelValue', 'created'])
++
++const auth = useAuthStore()
++const createRef = ref(null)
++const creating = ref(false)
++const advisors = ref([])
++const advisorsLoading = ref(false)
++const form = reactive({ title: '', description: '', capacity: 1, advisorId: '' })
++
++const rules = {
++  title: [{ required: true, message: '请输入课题名称', trigger: 'blur' }],
++  description: [{ required: true, message: '请输入课题简介', trigger: 'blur' }],
++  capacity: [{ required: true, message: '请设置名额', trigger: 'change' }],
++  advisorId: [{ required: true, message: '请选择课题归属导师', trigger: 'change' }],
++}
++
++function reset() {
++  form.title = ''
++  form.description = ''
++  form.capacity = 1
++  form.advisorId = ''
++}
++
++async function loadAdvisors() {
++  if (!auth.isAdmin) return
++  advisorsLoading.value = true
++  try {
++    advisors.value = await fetchTopicAdvisors()
++    if (advisors.value.length === 0) {
++      ElMessage.warning('暂无可用导师，请先在用户管理中创建导师账号')
++    }
++  } catch (error) {
++    ElMessage.error(error.message)
++  } finally {
++    advisorsLoading.value = false
++  }
++}
++
++watch(
++  () => props.modelValue,
++  (visible) => {
++    if (!visible) return
++    reset()
++    loadAdvisors()
++  },
++)
++
++async function submit() {
++  if (!createRef.value) return
++  const valid = await createRef.value.validate().catch(() => false)
++  if (!valid) return
++
++  creating.value = true
++  try {
++    await createTopic({
++      title: form.title,
++      description: form.description,
++      capacity: form.capacity,
++      ...(auth.isAdmin ? { advisorId: form.advisorId } : {}),
++    })
++    ElMessage.success('课题已发布')
++    emit('update:modelValue', false)
++    emit('created')
++  } catch (error) {
++    ElMessage.error(error.message)
++  } finally {
++    creating.value = false
++  }
++}
++</script>
++
++<template>
++  <el-dialog
++    :model-value="modelValue"
++    title="发布课题"
++    width="560px"
++    @update:model-value="emit('update:modelValue', $event)"
++  >
++    <el-form ref="createRef" :model="form" :rules="rules" label-position="top">
++      <el-form-item label="课题名称" prop="title">
++        <el-input v-model="form.title" maxlength="80" show-word-limit />
++      </el-form-item>
++      <el-form-item label="课题简介" prop="description">
++        <el-input
++          v-model="form.description"
++          type="textarea"
++          :rows="4"
++          maxlength="500"
++          show-word-limit
++          placeholder="研究内容、预期成果、对学生的要求"
++        />
++      </el-form-item>
++      <el-form-item v-if="auth.isAdmin" label="归属导师" prop="advisorId">
++        <el-select
++          v-model="form.advisorId"
++          :loading="advisorsLoading"
++          placeholder="请选择课题归属导师"
++          style="width: 100%"
++        >
++          <el-option
++            v-for="advisor in advisors"
++            :key="advisor.id"
++            :label="advisor.department ? `${advisor.name} · ${advisor.department}` : advisor.name"
++            :value="advisor.id"
++          />
++        </el-select>
++      </el-form-item>
++      <el-form-item label="名额" prop="capacity">
++        <el-input-number v-model="form.capacity" :min="1" :max="5" />
++      </el-form-item>
++    </el-form>
++    <template #footer>
++      <el-button @click="emit('update:modelValue', false)">取消</el-button>
++      <el-button type="primary" :loading="creating" @click="submit">发布</el-button>
++    </template>
++  </el-dialog>
++</template>
+diff --git a/src/shared/components/CustomCursor.vue b/src/shared/components/CustomCursor.vue
+index 0efb0b1..f4cf778 100644
+--- a/src/shared/components/CustomCursor.vue
++++ b/src/shared/components/CustomCursor.vue
+@@ -36,284 +36,9 @@
+ </template>
+ 
+ <script setup>
+-// ── 项目专属鼠标指针：原生箭头造型 + 玉石配色 + 状态反馈 + 跟随柔光 ──
+-import { onBeforeUnmount, onMounted, ref } from 'vue'
+-
+-const enabled = ref(false)
+-const layer = ref(null)
+-const aura = ref(null)
+-const ring = ref(null)
+-const labelEl = ref(null)
+-const label = ref('')
+-
+-let raf = 0
+-let busyTimer = 0
+-let leftTimer = 0
+-let started = false
+-let visible = false
+-let lastHoverTarget = null
+-
+-const target = { x: 0, y: 0 }
+-const ringPos = { x: 0, y: 0 }
+-const dotPos = { x: 0, y: 0 }
+-const auraPos = { x: 0, y: 0 }
+-
+-const flags = {
+-  pointer: false,
+-  text: false,
+-  disabled: false,
+-  drag: false,
+-  loading: false,
+-  left: false,
+-  right: false,
+-  middle: false,
+-}
+-
+-function applyPosition(element, x, y) {
+-  element.style.transform = `translate3d(${x}px, ${y}px, 0)`
+-}
+-
+-function render() {
+-  raf = 0
+-  ringPos.x += (target.x - ringPos.x) * 0.28
+-  ringPos.y += (target.y - ringPos.y) * 0.28
+-  dotPos.x += (target.x - dotPos.x) * 0.62
+-  dotPos.y += (target.y - dotPos.y) * 0.62
+-  auraPos.x += (target.x - auraPos.x) * 0.1
+-  auraPos.y += (target.y - auraPos.y) * 0.1
+-
+-  if (ring.value) applyPosition(ring.value, ringPos.x, ringPos.y)
+-  if (aura.value) applyPosition(aura.value, auraPos.x, auraPos.y)
+-
+-  if (labelEl.value) {
+-    const lx = Math.min(window.innerWidth - 96, dotPos.x + 18)
+-    const ly = Math.min(window.innerHeight - 30, dotPos.y + 18)
+-    applyPosition(labelEl.value, lx, ly)
+-  }
+-
+-  // 指针静止后（位置已收敛）暂停逐帧渲染，避免空闲时持续占用主线程
+-  const settled =
+-    Math.abs(target.x - ringPos.x) < 0.1 &&
+-    Math.abs(target.y - ringPos.y) < 0.1 &&
+-    Math.abs(target.x - auraPos.x) < 0.1 &&
+-    Math.abs(target.y - auraPos.y) < 0.1
+-  if (visible && !settled) raf = requestAnimationFrame(render)
+-}
+-
+-function startRender() {
+-  if (!raf && visible) raf = requestAnimationFrame(render)
+-}
++import { useCustomCursor } from '@/shared/composables/useCustomCursor.js'
+ 
+-function syncPositions() {
+-  ringPos.x = dotPos.x = auraPos.x = target.x
+-  ringPos.y = dotPos.y = auraPos.y = target.y
+-}
+-
+-function paintInstant() {
+-  if (ring.value) applyPosition(ring.value, ringPos.x, ringPos.y)
+-  if (aura.value) applyPosition(aura.value, auraPos.x, auraPos.y)
+-  if (labelEl.value) {
+-    applyPosition(
+-      labelEl.value,
+-      Math.min(window.innerWidth - 96, target.x + 18),
+-      Math.min(window.innerHeight - 30, target.y + 18),
+-    )
+-  }
+-}
+-
+-function show() {
+-  if (!layer.value || visible) return
+-  visible = true
+-  layer.value.style.opacity = '1'
+-  startRender()
+-}
+-
+-function hide() {
+-  if (!layer.value) return
+-  visible = false
+-  layer.value.style.opacity = '0'
+-}
+-
+-function resolveLabel() {
+-  if (flags.right) return 'R-CLICK'
+-  if (flags.middle) return 'M-CLICK'
+-  if (flags.left) return 'CLICK'
+-  if (flags.loading) return 'LOADING'
+-  if (flags.disabled && !flags.text) return 'LOCKED'
+-  if (flags.drag) return 'DRAG'
+-  if (flags.pointer && !flags.text) return 'OPEN'
+-  return ''
+-}
+-
+-function applyState() {
+-  const element = layer.value
+-  if (!element) return
+-  const isText = flags.text
+-  const isDisabled = flags.disabled && !isText
+-  const isPointer = flags.pointer && !isText && !isDisabled
+-
+-  element.classList.toggle(
+-    'is-pointer',
+-    isPointer && !flags.loading && !flags.right && !flags.middle,
+-  )
+-  element.classList.toggle('is-text', isText)
+-  element.classList.toggle('is-loading', flags.loading)
+-  element.classList.toggle('is-right', flags.right)
+-  element.classList.toggle('is-middle', flags.middle)
+-  element.classList.toggle('is-disabled', isDisabled)
+-  element.classList.toggle('is-drag', flags.drag && !isText)
+-
+-  const next = resolveLabel()
+-  label.value = next
+-  element.classList.toggle('has-label', Boolean(next))
+-}
+-
+-function updateHover(element) {
+-  if (!(element instanceof Element)) return
+-  flags.text = Boolean(
+-    element.closest(
+-      'textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], input[type="url"], input[type="tel"]',
+-    ),
+-  )
+-  flags.disabled = Boolean(element.closest('button:disabled, [aria-disabled="true"], .is-disabled'))
+-  flags.drag = Boolean(
+-    element.closest('[draggable="true"], .el-slider__button, .el-slider__runway'),
+-  )
+-  flags.pointer = Boolean(
+-    element.closest(
+-      'a, button, label, select, [role="button"], [role="tab"], .nav-item, .quick-chip, .result-row, .search-trigger, .icon-btn, .el-select__wrapper, .el-switch, .el-tabs__item',
+-    ),
+-  )
+-  applyState()
+-}
+-
+-function detectBusy() {
+-  if (!visible || !layer.value) return
+-  const maskBusy = [...document.querySelectorAll('.el-loading-mask')].some(
+-    (item) => item.offsetParent !== null && getComputedStyle(item).display !== 'none',
+-  )
+-  flags.loading = Boolean(
+-    maskBusy ||
+-    document.querySelector('.route-progress.active, .el-button.is-loading, [aria-busy="true"]'),
+-  )
+-  applyState()
+-}
+-
+-function onMouseMove(event) {
+-  if (!enabled.value) return
+-  document.documentElement.classList.add('has-custom-cursor')
+-  target.x = event.clientX
+-  target.y = event.clientY
+-
+-  // 仅在命中的元素变化时重新计算状态，避免每次移动都做 6 次 closest 遍历
+-  if (event.target !== lastHoverTarget) {
+-    lastHoverTarget = event.target
+-    updateHover(event.target)
+-  }
+-
+-  if (!started) {
+-    started = true
+-    syncPositions()
+-  }
+-
+-  if (!visible) {
+-    syncPositions()
+-    paintInstant()
+-  }
+-
+-  show()
+-  startRender()
+-}
+-
+-function spawnRipple(event, button) {
+-  if (!layer.value) return
+-  const ripple = document.createElement('span')
+-  ripple.className = 'cursor-ripple'
+-  if (button === 2) ripple.classList.add('ripple-right')
+-  if (button === 1) ripple.classList.add('ripple-middle')
+-  ripple.style.left = `${event.clientX}px`
+-  ripple.style.top = `${event.clientY}px`
+-  layer.value.appendChild(ripple)
+-  setTimeout(() => ripple.remove(), 620)
+-}
+-
+-function onMouseDown(event) {
+-  if (!enabled.value) return
+-  if (event.button === 0) {
+-    flags.left = true
+-    clearTimeout(leftTimer)
+-    leftTimer = window.setTimeout(() => {
+-      flags.left = false
+-      applyState()
+-    }, 420)
+-  }
+-  if (event.button === 2) flags.right = true
+-  if (event.button === 1) flags.middle = true
+-  layer.value?.classList.add('is-pressed')
+-  applyState()
+-  spawnRipple(event, event.button)
+-}
+-
+-function onMouseUp() {
+-  clearTimeout(leftTimer)
+-  flags.left = false
+-  flags.right = false
+-  flags.middle = false
+-  layer.value?.classList.remove('is-pressed')
+-  applyState()
+-}
+-
+-function onContextMenu() {
+-  // 右键菜单打开后收起右键状态，避免指针标签长时间停留
+-  setTimeout(() => {
+-    flags.right = false
+-    applyState()
+-  }, 260)
+-}
+-
+-function onMouseOut(event) {
+-  if (!event.relatedTarget) hide()
+-}
+-
+-function onWindowBlur() {
+-  flags.left = false
+-  flags.right = false
+-  flags.middle = false
+-  layer.value?.classList.remove('is-pressed')
+-  applyState()
+-  hide()
+-  document.documentElement.classList.remove('has-custom-cursor')
+-}
+-
+-onMounted(() => {
+-  if (!window.matchMedia('(pointer: fine)').matches) return
+-  // 用户偏好减少动态效果时，保留系统原生指针
+-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+-
+-  enabled.value = true
+-
+-  window.addEventListener('mousemove', onMouseMove, { passive: true })
+-  window.addEventListener('mousedown', onMouseDown, { passive: true })
+-  window.addEventListener('mouseup', onMouseUp, { passive: true })
+-  window.addEventListener('contextmenu', onContextMenu, { passive: true })
+-  window.addEventListener('mouseout', onMouseOut, { passive: true })
+-  window.addEventListener('blur', onWindowBlur)
+-
+-  busyTimer = window.setInterval(detectBusy, 350)
+-})
+-
+-onBeforeUnmount(() => {
+-  cancelAnimationFrame(raf)
+-  clearInterval(busyTimer)
+-  clearTimeout(leftTimer)
+-  document.documentElement.classList.remove('has-custom-cursor')
+-  window.removeEventListener('mousemove', onMouseMove)
+-  window.removeEventListener('mousedown', onMouseDown)
+-  window.removeEventListener('mouseup', onMouseUp)
+-  window.removeEventListener('contextmenu', onContextMenu)
+-  window.removeEventListener('mouseout', onMouseOut)
+-  window.removeEventListener('blur', onWindowBlur)
+-})
++const { enabled, layer, aura, ring, labelEl, label } = useCustomCursor()
+ </script>
+ 
+ <style scoped>
+diff --git a/src/shared/composables/useCustomCursor.js b/src/shared/composables/useCustomCursor.js
+new file mode 100644
+index 0000000..1cd9921
+--- /dev/null
++++ b/src/shared/composables/useCustomCursor.js
+@@ -0,0 +1,286 @@
++// ── 项目专属鼠标指针行为：跟随、状态识别、涟漪与标签 ──
++import { onBeforeUnmount, onMounted, ref } from 'vue'
++
++export function useCustomCursor() {
++  // ── 项目专属鼠标指针：原生箭头造型 + 玉石配色 + 状态反馈 + 跟随柔光 ──
++
++  const enabled = ref(false)
++  const layer = ref(null)
++  const aura = ref(null)
++  const ring = ref(null)
++  const labelEl = ref(null)
++  const label = ref('')
++
++  let raf = 0
++  let busyTimer = 0
++  let leftTimer = 0
++  let started = false
++  let visible = false
++  let lastHoverTarget = null
++
++  const target = { x: 0, y: 0 }
++  const ringPos = { x: 0, y: 0 }
++  const dotPos = { x: 0, y: 0 }
++  const auraPos = { x: 0, y: 0 }
++
++  const flags = {
++    pointer: false,
++    text: false,
++    disabled: false,
++    drag: false,
++    loading: false,
++    left: false,
++    right: false,
++    middle: false,
++  }
++
++  function applyPosition(element, x, y) {
++    element.style.transform = `translate3d(${x}px, ${y}px, 0)`
++  }
++
++  function render() {
++    raf = 0
++    ringPos.x += (target.x - ringPos.x) * 0.28
++    ringPos.y += (target.y - ringPos.y) * 0.28
++    dotPos.x += (target.x - dotPos.x) * 0.62
++    dotPos.y += (target.y - dotPos.y) * 0.62
++    auraPos.x += (target.x - auraPos.x) * 0.1
++    auraPos.y += (target.y - auraPos.y) * 0.1
++
++    if (ring.value) applyPosition(ring.value, ringPos.x, ringPos.y)
++    if (aura.value) applyPosition(aura.value, auraPos.x, auraPos.y)
++
++    if (labelEl.value) {
++      const lx = Math.min(window.innerWidth - 96, dotPos.x + 18)
++      const ly = Math.min(window.innerHeight - 30, dotPos.y + 18)
++      applyPosition(labelEl.value, lx, ly)
++    }
++
++    // 指针静止后（位置已收敛）暂停逐帧渲染，避免空闲时持续占用主线程
++    const settled =
++      Math.abs(target.x - ringPos.x) < 0.1 &&
++      Math.abs(target.y - ringPos.y) < 0.1 &&
++      Math.abs(target.x - auraPos.x) < 0.1 &&
++      Math.abs(target.y - auraPos.y) < 0.1
++    if (visible && !settled) raf = requestAnimationFrame(render)
++  }
++
++  function startRender() {
++    if (!raf && visible) raf = requestAnimationFrame(render)
++  }
++
++  function syncPositions() {
++    ringPos.x = dotPos.x = auraPos.x = target.x
++    ringPos.y = dotPos.y = auraPos.y = target.y
++  }
++
++  function paintInstant() {
++    if (ring.value) applyPosition(ring.value, ringPos.x, ringPos.y)
++    if (aura.value) applyPosition(aura.value, auraPos.x, auraPos.y)
++    if (labelEl.value) {
++      applyPosition(
++        labelEl.value,
++        Math.min(window.innerWidth - 96, target.x + 18),
++        Math.min(window.innerHeight - 30, target.y + 18),
++      )
++    }
++  }
++
++  function show() {
++    if (!layer.value || visible) return
++    visible = true
++    layer.value.style.opacity = '1'
++    startRender()
++  }
++
++  function hide() {
++    if (!layer.value) return
++    visible = false
++    layer.value.style.opacity = '0'
++  }
++
++  function resolveLabel() {
++    if (flags.right) return 'R-CLICK'
++    if (flags.middle) return 'M-CLICK'
++    if (flags.left) return 'CLICK'
++    if (flags.loading) return 'LOADING'
++    if (flags.disabled && !flags.text) return 'LOCKED'
++    if (flags.drag) return 'DRAG'
++    if (flags.pointer && !flags.text) return 'OPEN'
++    return ''
++  }
++
++  function applyState() {
++    const element = layer.value
++    if (!element) return
++    const isText = flags.text
++    const isDisabled = flags.disabled && !isText
++    const isPointer = flags.pointer && !isText && !isDisabled
++
++    element.classList.toggle(
++      'is-pointer',
++      isPointer && !flags.loading && !flags.right && !flags.middle,
++    )
++    element.classList.toggle('is-text', isText)
++    element.classList.toggle('is-loading', flags.loading)
++    element.classList.toggle('is-right', flags.right)
++    element.classList.toggle('is-middle', flags.middle)
++    element.classList.toggle('is-disabled', isDisabled)
++    element.classList.toggle('is-drag', flags.drag && !isText)
++
++    const next = resolveLabel()
++    label.value = next
++    element.classList.toggle('has-label', Boolean(next))
++  }
++
++  function updateHover(element) {
++    if (!(element instanceof Element)) return
++    flags.text = Boolean(
++      element.closest(
++        'textarea, [contenteditable="true"], input:not([type]), input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="number"], input[type="url"], input[type="tel"]',
++      ),
++    )
++    flags.disabled = Boolean(
++      element.closest('button:disabled, [aria-disabled="true"], .is-disabled'),
++    )
++    flags.drag = Boolean(
++      element.closest('[draggable="true"], .el-slider__button, .el-slider__runway'),
++    )
++    flags.pointer = Boolean(
++      element.closest(
++        'a, button, label, select, [role="button"], [role="tab"], .nav-item, .quick-chip, .result-row, .search-trigger, .icon-btn, .el-select__wrapper, .el-switch, .el-tabs__item',
++      ),
++    )
++    applyState()
++  }
++
++  function detectBusy() {
++    if (!visible || !layer.value) return
++    const maskBusy = [...document.querySelectorAll('.el-loading-mask')].some(
++      (item) => item.offsetParent !== null && getComputedStyle(item).display !== 'none',
++    )
++    flags.loading = Boolean(
++      maskBusy ||
++      document.querySelector('.route-progress.active, .el-button.is-loading, [aria-busy="true"]'),
++    )
++    applyState()
++  }
++
++  function onMouseMove(event) {
++    if (!enabled.value) return
++    document.documentElement.classList.add('has-custom-cursor')
++    target.x = event.clientX
++    target.y = event.clientY
++
++    // 仅在命中的元素变化时重新计算状态，避免每次移动都做 6 次 closest 遍历
++    if (event.target !== lastHoverTarget) {
++      lastHoverTarget = event.target
++      updateHover(event.target)
++    }
++
++    if (!started) {
++      started = true
++      syncPositions()
++    }
++
++    if (!visible) {
++      syncPositions()
++      paintInstant()
++    }
++
++    show()
++    startRender()
++  }
++
++  function spawnRipple(event, button) {
++    if (!layer.value) return
++    const ripple = document.createElement('span')
++    ripple.className = 'cursor-ripple'
++    if (button === 2) ripple.classList.add('ripple-right')
++    if (button === 1) ripple.classList.add('ripple-middle')
++    ripple.style.left = `${event.clientX}px`
++    ripple.style.top = `${event.clientY}px`
++    layer.value.appendChild(ripple)
++    setTimeout(() => ripple.remove(), 620)
++  }
++
++  function onMouseDown(event) {
++    if (!enabled.value) return
++    if (event.button === 0) {
++      flags.left = true
++      clearTimeout(leftTimer)
++      leftTimer = window.setTimeout(() => {
++        flags.left = false
++        applyState()
++      }, 420)
++    }
++    if (event.button === 2) flags.right = true
++    if (event.button === 1) flags.middle = true
++    layer.value?.classList.add('is-pressed')
++    applyState()
++    spawnRipple(event, event.button)
++  }
++
++  function onMouseUp() {
++    clearTimeout(leftTimer)
++    flags.left = false
++    flags.right = false
++    flags.middle = false
++    layer.value?.classList.remove('is-pressed')
++    applyState()
++  }
++
++  function onContextMenu() {
++    // 右键菜单打开后收起右键状态，避免指针标签长时间停留
++    setTimeout(() => {
++      flags.right = false
++      applyState()
++    }, 260)
++  }
++
++  function onMouseOut(event) {
++    if (!event.relatedTarget) hide()
++  }
++
++  function onWindowBlur() {
++    flags.left = false
++    flags.right = false
++    flags.middle = false
++    layer.value?.classList.remove('is-pressed')
++    applyState()
++    hide()
++    document.documentElement.classList.remove('has-custom-cursor')
++  }
++
++  onMounted(() => {
++    if (!window.matchMedia('(pointer: fine)').matches) return
++    // 用户偏好减少动态效果时，保留系统原生指针
++    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
++
++    enabled.value = true
++
++    window.addEventListener('mousemove', onMouseMove, { passive: true })
++    window.addEventListener('mousedown', onMouseDown, { passive: true })
++    window.addEventListener('mouseup', onMouseUp, { passive: true })
++    window.addEventListener('contextmenu', onContextMenu, { passive: true })
++    window.addEventListener('mouseout', onMouseOut, { passive: true })
++    window.addEventListener('blur', onWindowBlur)
++
++    busyTimer = window.setInterval(detectBusy, 350)
++  })
++
++  onBeforeUnmount(() => {
++    cancelAnimationFrame(raf)
++    clearInterval(busyTimer)
++    clearTimeout(leftTimer)
++    document.documentElement.classList.remove('has-custom-cursor')
++    window.removeEventListener('mousemove', onMouseMove)
++    window.removeEventListener('mousedown', onMouseDown)
++    window.removeEventListener('mouseup', onMouseUp)
++    window.removeEventListener('contextmenu', onContextMenu)
++    window.removeEventListener('mouseout', onMouseOut)
++    window.removeEventListener('blur', onWindowBlur)
++  })
++
++  return { enabled, layer, aura, ring, labelEl, label }
++}

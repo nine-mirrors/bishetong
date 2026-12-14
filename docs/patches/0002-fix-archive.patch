@@ -1,0 +1,41 @@
+From 8159270b527819b48036a7da207c10503a3fc5d9 Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:11:05 +0800
+Subject: [PATCH 02/11] =?UTF-8?q?fix(archive):=20=E5=BD=92=E6=A1=A3?=
+ =?UTF-8?q?=E6=8C=89=E9=92=AE=E4=B8=8E=E5=90=8E=E7=AB=AF=E4=B8=89=E6=96=B9?=
+ =?UTF-8?q?=E7=AD=BE=E5=90=8D=E6=A0=A1=E9=AA=8C=E5=AF=B9=E9=BD=90?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+前端原先只校验学生与导师签名，后端要求学生、导师、教务三方齐全，
+导致按钮可点但提交必然 409。现补上教务签章检查项与禁用条件。
+---
+ src/features/project/components/ArchivePanel.vue | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/features/project/components/ArchivePanel.vue b/src/features/project/components/ArchivePanel.vue
+index 66a290c..c365624 100644
+--- a/src/features/project/components/ArchivePanel.vue
++++ b/src/features/project/components/ArchivePanel.vue
+@@ -62,7 +62,11 @@ function signatureOf(role) {
+ const gradePublished = computed(() => grade.value?.status === 'PUBLISHED')
+ const hasStudent = computed(() => Boolean(signatureOf('STUDENT')))
+ const hasAdvisor = computed(() => Boolean(signatureOf('ADVISOR')))
+-const canArchive = computed(() => gradePublished.value && hasStudent.value && hasAdvisor.value)
++const hasAdmin = computed(() => Boolean(signatureOf('ADMIN')))
++// 与后端归档校验保持一致：成绩已发布 + 学生/导师/教务三方签名齐全
++const canArchive = computed(
++  () => gradePublished.value && hasStudent.value && hasAdvisor.value && hasAdmin.value,
++)
+ 
+ const mySignature = computed(() =>
+   signatures.value.find((item) => item.userId === auth.user?.id) || null,
+@@ -260,6 +264,7 @@ async function handleVerify() {
+           <span class="check" :class="{ done: gradePublished }">成绩已发布</span>
+           <span class="check" :class="{ done: hasStudent }">学生已签名</span>
+           <span class="check" :class="{ done: hasAdvisor }">导师已签名</span>
++          <span class="check" :class="{ done: hasAdmin }">教务已签章</span>
+         </div>
+         <el-button type="primary" :disabled="!canArchive" :loading="archiving" @click="handleArchive">
+           归档并生成归档件

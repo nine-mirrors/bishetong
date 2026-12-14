@@ -1,0 +1,766 @@
+From bfffb3d3146f77bb28477904fbfe2a5842f07095 Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:16:29 +0800
+Subject: [PATCH 05/11] =?UTF-8?q?refactor(rules):=20=E6=94=B6=E6=95=9B?=
+ =?UTF-8?q?=E6=88=90=E7=BB=A9=E3=80=81=E9=98=B6=E6=AE=B5=E4=B8=8E=E8=A7=92?=
+ =?UTF-8?q?=E8=89=B2=E6=95=B0=E6=8D=AE=E8=8C=83=E5=9B=B4=E7=9A=84=E9=87=8D?=
+ =?UTF-8?q?=E5=A4=8D=E5=8F=A3=E5=BE=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 server/src/domain/{project,grading,scope}.js 作为唯一业务规则来源
+- 成绩权重、等级阈值、查重阈值由后端领域模块统一，前端经 @rules 只读引用
+- 阶段中文名由 4 份收敛为 1 份，前端字典与步骤条自动派生
+- 项目/申请/课题的角色数据范围由 4 份收敛为 scope.js 一处
+---
+ server/src/domain/grading.js                  | 39 +++++++++++++
+ server/src/domain/project.js                  | 31 +++++++++++
+ server/src/domain/scope.js                    | 20 +++++++
+ server/src/routes/application.routes.js       |  8 +--
+ server/src/routes/export.routes.js            | 55 +++++++++++++------
+ server/src/routes/project.routes.js           | 46 ++++------------
+ server/src/routes/search.routes.js            | 40 ++++++--------
+ server/src/routes/stats.routes.js             | 21 ++-----
+ server/src/services/archive.service.js        | 26 ++++-----
+ server/src/services/project.service.js        |  3 -
+ src/features/project/ProjectDetailView.vue    | 10 ++--
+ .../project/components/GradePanel.vue         | 50 +++++++----------
+ src/shared/types/dict.js                      | 35 ++++++------
+ vite.config.js                                |  2 +
+ vitest.config.js                              |  1 +
+ 15 files changed, 218 insertions(+), 169 deletions(-)
+ create mode 100644 server/src/domain/grading.js
+ create mode 100644 server/src/domain/project.js
+ create mode 100644 server/src/domain/scope.js
+
+diff --git a/server/src/domain/grading.js b/server/src/domain/grading.js
+new file mode 100644
+index 0000000..4196d7c
+--- /dev/null
++++ b/server/src/domain/grading.js
+@@ -0,0 +1,39 @@
++// ── 成绩计算与等级：前后端共享的唯一口径 ──
++// 前端 GradePanel 通过 @rules 别名引用，避免权重、等级阈值在两端各写一份。
++export const GRADE_WEIGHTS = { advisor: 0.3, reviewer: 0.3, defense: 0.4 }
++
++export const GRADE_LEVELS = [
++  { min: 90, label: '优秀' },
++  { min: 80, label: '良好' },
++  { min: 70, label: '中等' },
++  { min: 60, label: '及格' },
++  { min: 0, label: '不及格' },
++]
++
++export const PLAGIARISM_THRESHOLDS = { warn: 15, danger: 30 }
++
++export function gradeLevel(score) {
++  if (score === null || score === undefined) return null
++  return GRADE_LEVELS.find((item) => score >= item.min)?.label || null
++}
++
++/** 三项评分齐全才计算总评，任一缺失返回 null */
++export function computeFinalScore({ advisorScore, reviewerScore, defenseScore }) {
++  if (advisorScore === null || advisorScore === undefined) return null
++  if (reviewerScore === null || reviewerScore === undefined) return null
++  if (defenseScore === null || defenseScore === undefined) return null
++  return Number(
++    (
++      advisorScore * GRADE_WEIGHTS.advisor +
++      reviewerScore * GRADE_WEIGHTS.reviewer +
++      defenseScore * GRADE_WEIGHTS.defense
++    ).toFixed(1),
++  )
++}
++
++export function plagiarismTone(rate) {
++  if (rate === null || rate === undefined) return ''
++  if (rate >= PLAGIARISM_THRESHOLDS.danger) return 'danger'
++  if (rate >= PLAGIARISM_THRESHOLDS.warn) return 'warning'
++  return ''
++}
+diff --git a/server/src/domain/project.js b/server/src/domain/project.js
+new file mode 100644
+index 0000000..751671e
+--- /dev/null
++++ b/server/src/domain/project.js
+@@ -0,0 +1,31 @@
++// ── 项目阶段与状态：前后端共享的唯一口径 ──
++// 前端通过 vite/vitest 的 @rules 别名只读引用本文件（src/shared/types/dict.js），
++// 避免阶段中文名、推进顺序在两端口径漂移。
++export const PHASE_ORDER = ['TOPIC', 'PROPOSAL', 'MIDTERM', 'DEFENSE', 'ARCHIVED']
++
++export const PHASE_LABELS = {
++  TOPIC: '选题',
++  PROPOSAL: '开题',
++  MIDTERM: '中期',
++  DEFENSE: '答辩',
++  ARCHIVED: '已归档',
++}
++
++export const PHASE_NEXT = {
++  TOPIC: 'PROPOSAL',
++  PROPOSAL: 'MIDTERM',
++  MIDTERM: 'DEFENSE',
++  DEFENSE: 'ARCHIVED',
++  ARCHIVED: null,
++}
++
++export const ARCHIVED_PHASE = 'ARCHIVED'
++export const ARCHIVE_SOURCE_PHASE = PHASE_ORDER[PHASE_ORDER.indexOf(ARCHIVED_PHASE) - 1]
++
++export const PROJECT_STATUS_LABELS = { ACTIVE: '进行中', COMPLETED: '已完成' }
++
++export const APPLICATION_STATUS_LABELS = {
++  PENDING: '待审核',
++  APPROVED: '已通过',
++  REJECTED: '已驳回',
++}
+diff --git a/server/src/domain/scope.js b/server/src/domain/scope.js
+new file mode 100644
+index 0000000..d60fa41
+--- /dev/null
++++ b/server/src/domain/scope.js
+@@ -0,0 +1,20 @@
++// ── 角色数据范围：后端各列表/统计/导出接口共用 ──
++// 学生只看自己的数据，导师只看自己指导的数据，教务看全量。
++export function projectScope(user) {
++  if (user.role === 'STUDENT') return { studentId: user.id }
++  if (user.role === 'ADVISOR') return { advisorId: user.id }
++  return {}
++}
++
++export function applicationScope(user) {
++  if (user.role === 'STUDENT') return { studentId: user.id }
++  if (user.role === 'ADVISOR') return { topic: { advisorId: user.id } }
++  return {}
++}
++
++/** 课题可见范围：学生只看开放课题，导师只看自己发布的课题 */
++export function topicScope(user) {
++  if (user.role === 'STUDENT') return { status: 'OPEN' }
++  if (user.role === 'ADVISOR') return { advisorId: user.id }
++  return {}
++}
+diff --git a/server/src/routes/application.routes.js b/server/src/routes/application.routes.js
+index 6c4b8ed..b071265 100644
+--- a/server/src/routes/application.routes.js
++++ b/server/src/routes/application.routes.js
+@@ -7,6 +7,7 @@ import { HttpError } from '../utils/httpError.js'
+ import { getPagination } from '../utils/pagination.js'
+ import { notify, writeLog } from '../services/notification.service.js'
+ import { buildDefaultMilestones } from '../services/project.service.js'
++import { applicationScope } from '../domain/scope.js'
+ 
+ const router = Router()
+ 
+@@ -19,12 +20,7 @@ router.get(
+     const { status = '' } = req.query
+     const { page, pageSize, skip, take } = getPagination(req.query)
+ 
+-    const scope =
+-      req.user.role === 'STUDENT'
+-        ? { studentId: req.user.id }
+-        : req.user.role === 'ADVISOR'
+-          ? { topic: { advisorId: req.user.id } }
+-          : {}
++    const scope = applicationScope(req.user)
+ 
+     const where = { ...scope, ...(status ? { status } : {}) }
+ 
+diff --git a/server/src/routes/export.routes.js b/server/src/routes/export.routes.js
+index 4cac38e..ccfa381 100644
+--- a/server/src/routes/export.routes.js
++++ b/server/src/routes/export.routes.js
+@@ -6,22 +6,17 @@ import { authenticate, requireRole } from '../middlewares/auth.js'
+ import { HttpError } from '../utils/httpError.js'
+ import { computeRisk } from '../services/risk.service.js'
+ import { toCsv } from '../utils/csv.js'
++import {
++  PHASE_LABELS,
++  PROJECT_STATUS_LABELS,
++  APPLICATION_STATUS_LABELS,
++} from '../domain/project.js'
++import { projectScope, applicationScope } from '../domain/scope.js'
+ 
+ const router = Router()
+ 
+ router.use(authenticate, requireRole('ADVISOR', 'ADMIN'))
+ 
+-const PHASE_LABELS = {
+-  TOPIC: '选题',
+-  PROPOSAL: '开题',
+-  MIDTERM: '中期',
+-  DEFENSE: '答辩',
+-  ARCHIVED: '已归档',
+-}
+-
+-const PROJECT_STATUS_LABELS = { ACTIVE: '进行中', COMPLETED: '已完成' }
+-const APPLICATION_STATUS_LABELS = { PENDING: '待审核', APPROVED: '已通过', REJECTED: '已驳回' }
+-
+ function sendCsv(res, filename, content) {
+   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+   res.setHeader(
+@@ -38,7 +33,7 @@ function stamp() {
+ router.get(
+   '/projects.csv',
+   asyncHandler(async (req, res) => {
+-    const where = req.user.role === 'ADVISOR' ? { advisorId: req.user.id } : {}
++    const where = projectScope(req.user)
+ 
+     const projects = await prisma.project.findMany({
+       where,
+@@ -68,7 +63,19 @@ router.get(
+     })
+ 
+     const csv = toCsv(
+-      ['项目名称', '学生', '学号', '导师', '阶段', '状态', '已通过里程碑', '里程碑总数', '风险分', '风险等级', '立项时间'],
++      [
++        '项目名称',
++        '学生',
++        '学号',
++        '导师',
++        '阶段',
++        '状态',
++        '已通过里程碑',
++        '里程碑总数',
++        '风险分',
++        '风险等级',
++        '立项时间',
++      ],
+       rows,
+     )
+     sendCsv(res, `projects-${stamp()}.csv`, csv)
+@@ -78,8 +85,7 @@ router.get(
+ router.get(
+   '/applications.csv',
+   asyncHandler(async (req, res) => {
+-    const where =
+-      req.user.role === 'ADVISOR' ? { topic: { advisorId: req.user.id } } : {}
++    const where = applicationScope(req.user)
+ 
+     const applications = await prisma.topicApplication.findMany({
+       where,
+@@ -148,11 +154,26 @@ router.get(
+       })
+ 
+     const csv = toCsv(
+-      ['学生', '学号', '项目', '导师', '查重率(%)', '导师评分', '评阅评分', '答辩评分', '总评', '等级', '状态', '答辩组', '答辩地点', '答辩时间'],
++      [
++        '学生',
++        '学号',
++        '项目',
++        '导师',
++        '查重率(%)',
++        '导师评分',
++        '评阅评分',
++        '答辩评分',
++        '总评',
++        '等级',
++        '状态',
++        '答辩组',
++        '答辩地点',
++        '答辩时间',
++      ],
+       rows,
+     )
+     sendCsv(res, `grades-${stamp()}.csv`, csv)
+   }),
+ )
+ 
+-export default router
+\ No newline at end of file
++export default router
+diff --git a/server/src/routes/project.routes.js b/server/src/routes/project.routes.js
+index b546e0f..d381acf 100644
+--- a/server/src/routes/project.routes.js
++++ b/server/src/routes/project.routes.js
+@@ -8,7 +8,9 @@ import { asyncHandler } from '../middlewares/asyncHandler.js'
+ import { authenticate, requireRole } from '../middlewares/auth.js'
+ import { HttpError } from '../utils/httpError.js'
+ import { getPagination, getOptionalPagination } from '../utils/pagination.js'
+-import { PHASE_ORDER } from '../services/project.service.js'
++import { PHASE_ORDER, ARCHIVED_PHASE, ARCHIVE_SOURCE_PHASE } from '../domain/project.js'
++import { computeFinalScore, gradeLevel } from '../domain/grading.js'
++import { projectScope } from '../domain/scope.js'
+ import { computeRisk } from '../services/risk.service.js'
+ import { computeCompliance } from '../services/compliance.service.js'
+ import { buildArchiveHtml } from '../services/archive.service.js'
+@@ -46,21 +48,11 @@ function assertProjectAccess(user, project) {
+   if (!allowed) throw new HttpError(403, '无权访问该项目')
+ }
+ 
+-/** 成绩权重与等级 */
+-const GRADE_WEIGHTS = { advisor: 0.3, reviewer: 0.3, defense: 0.4 }
+-
++/** 归档件摘要 */
+ function sha256(text) {
+   return createHash('sha256').update(String(text), 'utf8').digest('hex')
+ }
+ 
+-function gradeLevel(score) {
+-  if (score >= 90) return '优秀'
+-  if (score >= 80) return '良好'
+-  if (score >= 70) return '中等'
+-  if (score >= 60) return '及格'
+-  return '不及格'
+-}
+-
+ function parseScore(value, label) {
+   if (value === undefined || value === null || value === '') return null
+   const number = Number(value)
+@@ -101,12 +93,7 @@ router.get(
+     const { phase = '', status = '', keyword = '' } = req.query
+     const { page, pageSize, skip, take } = getPagination(req.query)
+ 
+-    const scope =
+-      req.user.role === 'STUDENT'
+-        ? { studentId: req.user.id }
+-        : req.user.role === 'ADVISOR'
+-          ? { advisorId: req.user.id }
+-          : {}
++    const scope = projectScope(req.user)
+ 
+     const keywordFilter = keyword
+       ? {
+@@ -196,7 +183,7 @@ router.patch(
+     const { phase } = req.body || {}
+     if (!PHASE_ORDER.includes(phase)) throw new HttpError(400, '非法的项目阶段')
+     // 归档必须由归档接口生成归档件后写入，阶段推进不能直接把项目置为已归档
+-    if (phase === 'ARCHIVED') {
++    if (phase === ARCHIVED_PHASE) {
+       throw new HttpError(409, '归档需通过归档接口完成，阶段推进不能直接归档')
+     }
+ 
+@@ -212,10 +199,7 @@ router.patch(
+ 
+     const updated = await prisma.project.update({
+       where: { id: project.id },
+-      data: {
+-        currentPhase: phase,
+-        ...(phase === 'ARCHIVED' ? { status: 'COMPLETED' } : {}),
+-      },
++      data: { currentPhase: phase },
+     })
+ 
+     res.json(updated)
+@@ -664,13 +648,7 @@ router.put(
+ 
+     const complete = advisorScore !== null && reviewerScore !== null && defenseScore !== null
+     const finalScore = complete
+-      ? Number(
+-          (
+-            advisorScore * GRADE_WEIGHTS.advisor +
+-            reviewerScore * GRADE_WEIGHTS.reviewer +
+-            defenseScore * GRADE_WEIGHTS.defense
+-          ).toFixed(1),
+-        )
++      ? computeFinalScore({ advisorScore, reviewerScore, defenseScore })
+       : null
+ 
+     const data = {
+@@ -929,12 +907,10 @@ router.post(
+     if (!project) throw new HttpError(404, '项目不存在')
+     if (project.archive) throw new HttpError(409, '项目已归档')
+     // ARCHIVED 是阶段链末端，只允许从上一阶段（答辩）归档，避免跨阶段直写
+-    const archiveIndex = PHASE_ORDER.indexOf('ARCHIVED')
+-    const expectedPhase = PHASE_ORDER[archiveIndex - 1]
+-    if (project.currentPhase !== expectedPhase) {
++    if (project.currentPhase !== ARCHIVE_SOURCE_PHASE) {
+       throw new HttpError(
+         409,
+-        `项目当前阶段为 ${project.currentPhase}，需完成 ${expectedPhase} 阶段后才能归档`,
++        `项目当前阶段为 ${project.currentPhase}，需完成 ${ARCHIVE_SOURCE_PHASE} 阶段后才能归档`,
+       )
+     }
+ 
+@@ -971,7 +947,7 @@ router.post(
+ 
+       await tx.project.update({
+         where: { id: project.id },
+-        data: { currentPhase: 'ARCHIVED', status: 'COMPLETED' },
++        data: { currentPhase: ARCHIVED_PHASE, status: 'COMPLETED' },
+       })
+ 
+       await notify(tx, {
+diff --git a/server/src/routes/search.routes.js b/server/src/routes/search.routes.js
+index 95bb2b1..e53af45 100644
+--- a/server/src/routes/search.routes.js
++++ b/server/src/routes/search.routes.js
+@@ -3,6 +3,7 @@ import { Router } from 'express'
+ import { prisma } from '../lib/prisma.js'
+ import { asyncHandler } from '../middlewares/asyncHandler.js'
+ import { authenticate } from '../middlewares/auth.js'
++import { projectScope, topicScope } from '../domain/scope.js'
+ 
+ const router = Router()
+ 
+@@ -11,24 +12,15 @@ router.use(authenticate)
+ router.get(
+   '/',
+   asyncHandler(async (req, res) => {
+-    const keyword = String(req.query.q || '').trim().slice(0, 50)
++    const keyword = String(req.query.q || '')
++      .trim()
++      .slice(0, 50)
+     if (!keyword) {
+       return res.json({ topics: [], projects: [], users: [] })
+     }
+ 
+-    const topicWhere =
+-      req.user.role === 'STUDENT'
+-        ? { status: 'OPEN', title: { contains: keyword } }
+-        : req.user.role === 'ADVISOR'
+-          ? { advisorId: req.user.id, title: { contains: keyword } }
+-          : { title: { contains: keyword } }
+-
+-    const projectWhere =
+-      req.user.role === 'STUDENT'
+-        ? { studentId: req.user.id, title: { contains: keyword } }
+-        : req.user.role === 'ADVISOR'
+-          ? { advisorId: req.user.id, title: { contains: keyword } }
+-          : { title: { contains: keyword } }
++    const topicWhere = { ...topicScope(req.user), title: { contains: keyword } }
++    const projectWhere = { ...projectScope(req.user), title: { contains: keyword } }
+ 
+     const [topics, projects, users] = await Promise.all([
+       prisma.topic.findMany({
+@@ -50,16 +42,16 @@ router.get(
+       }),
+       req.user.role === 'ADMIN'
+         ? prisma.user.findMany({
+-          where: {
+-            OR: [
+-              { name: { contains: keyword } },
+-              { email: { contains: keyword } },
+-              { studentNo: { contains: keyword } },
+-            ],
+-          },
+-          take: 5,
+-          select: { id: true, name: true, email: true, role: true },
+-        })
++            where: {
++              OR: [
++                { name: { contains: keyword } },
++                { email: { contains: keyword } },
++                { studentNo: { contains: keyword } },
++              ],
++            },
++            take: 5,
++            select: { id: true, name: true, email: true, role: true },
++          })
+         : Promise.resolve([]),
+     ])
+ 
+diff --git a/server/src/routes/stats.routes.js b/server/src/routes/stats.routes.js
+index a88a1ef..7ec4bd2 100644
+--- a/server/src/routes/stats.routes.js
++++ b/server/src/routes/stats.routes.js
+@@ -4,20 +4,14 @@ import { prisma } from '../lib/prisma.js'
+ import { asyncHandler } from '../middlewares/asyncHandler.js'
+ import { authenticate, requireRole } from '../middlewares/auth.js'
+ import { computeRisk } from '../services/risk.service.js'
+-import { PHASE_ORDER } from '../services/project.service.js'
++import { PHASE_ORDER, PHASE_LABELS } from '../domain/project.js'
++import { GRADE_LEVELS } from '../domain/grading.js'
++import { projectScope, applicationScope } from '../domain/scope.js'
+ 
+ const router = Router()
+ 
+ router.use(authenticate)
+ 
+-const PHASE_LABELS = {
+-  TOPIC: '选题',
+-  PROPOSAL: '开题',
+-  MIDTERM: '中期',
+-  DEFENSE: '答辩',
+-  ARCHIVED: '已归档',
+-}
+-
+ const RISK_LABELS = {
+   HIGH: '高风险',
+   MEDIUM: '中风险',
+@@ -28,11 +22,8 @@ router.get(
+   '/overview',
+   requireRole('ADVISOR', 'ADMIN'),
+   asyncHandler(async (req, res) => {
+-    const projectWhere = req.user.role === 'ADVISOR' ? { advisorId: req.user.id } : {}
+-    const applicationWhere =
+-      req.user.role === 'ADVISOR'
+-        ? { status: 'PENDING', topic: { advisorId: req.user.id } }
+-        : { status: 'PENDING' }
++    const projectWhere = projectScope(req.user)
++    const applicationWhere = { status: 'PENDING', ...applicationScope(req.user) }
+ 
+     // 规模说明：当前按学院体量（千级项目）一次性聚合并用纯函数计算风险。
+     // 若项目数继续增长，可将 phase / grade 分布改为 prisma.groupBy + SQL 聚合，
+@@ -108,7 +99,7 @@ router.get(
+           ).toFixed(1),
+         )
+       : null
+-    const gradeLevels = ['优秀', '良好', '中等', '及格', '不及格']
++    const gradeLevels = GRADE_LEVELS.map((item) => item.label)
+     const gradeSummary = {
+       total: projects.length,
+       graded: graded.length,
+diff --git a/server/src/services/archive.service.js b/server/src/services/archive.service.js
+index 2731ab9..518fa9d 100644
+--- a/server/src/services/archive.service.js
++++ b/server/src/services/archive.service.js
+@@ -1,4 +1,6 @@
+ // ── 归档 HTML 生成 ──
++import { PHASE_LABELS } from '../domain/project.js'
++
+ function escapeHtml(text) {
+   return String(text ?? '')
+     .replace(/&/g, '&amp;')
+@@ -12,14 +14,6 @@ function formatDate(value) {
+   return new Date(value).toLocaleString('zh-CN')
+ }
+ 
+-const PHASE_LABELS = {
+-  TOPIC: '选题',
+-  PROPOSAL: '开题',
+-  MIDTERM: '中期',
+-  DEFENSE: '答辩',
+-  ARCHIVED: '已归档',
+-}
+-
+ const SIGN_LABELS = { STUDENT: '学生', ADVISOR: '导师', ADMIN: '教务' }
+ 
+ export function buildArchiveHtml(project) {
+@@ -64,11 +58,11 @@ export function buildArchiveHtml(project) {
+       return `<div class="sign">
+         <div class="sign-role">${SIGN_LABELS[role]}</div>
+         ${
+-  signature
+-    ? `<img src="${signature.imageData}" alt="${SIGN_LABELS[role]}签名" />
++          signature
++            ? `<img src="${signature.imageData}" alt="${SIGN_LABELS[role]}签名" />
+            <div class="sign-meta">${escapeHtml(signature.user?.name || '')} · ${formatDate(signature.signedAt)}</div>`
+-    : '<div class="sign-empty">未签署</div>'
+-}
++            : '<div class="sign-empty">未签署</div>'
++        }
+       </div>`
+     })
+     .join('')
+@@ -120,11 +114,11 @@ export function buildArchiveHtml(project) {
+ 
+     <h2>任务书</h2>
+     ${
+-  project.taskBook
+-    ? `<p class="content">${escapeHtml(project.taskBook.content)}</p>
++      project.taskBook
++        ? `<p class="content">${escapeHtml(project.taskBook.content)}</p>
+        ${project.taskBook.requirements ? `<p class="content">${escapeHtml(project.taskBook.requirements)}</p>` : ''}`
+-    : '<p class="empty">暂无任务书</p>'
+-}
++        : '<p class="empty">暂无任务书</p>'
++    }
+ 
+     <h2>里程碑</h2>
+     <table>
+diff --git a/server/src/services/project.service.js b/server/src/services/project.service.js
+index 37be5c9..2043872 100644
+--- a/server/src/services/project.service.js
++++ b/server/src/services/project.service.js
+@@ -12,6 +12,3 @@ export function buildDefaultMilestones(start = new Date()) {
+     dueDate: new Date(start.getTime() + item.offsetDays * 24 * 60 * 60 * 1000),
+   }))
+ }
+-
+-/** 阶段推进顺序 */
+-export const PHASE_ORDER = ['TOPIC', 'PROPOSAL', 'MIDTERM', 'DEFENSE', 'ARCHIVED']
+diff --git a/src/features/project/ProjectDetailView.vue b/src/features/project/ProjectDetailView.vue
+index 88fb28b..34bc738 100644
+--- a/src/features/project/ProjectDetailView.vue
++++ b/src/features/project/ProjectDetailView.vue
+@@ -251,11 +251,11 @@ onUnmounted(() => {
+         </div>
+ 
+         <el-steps :active="phaseIndex" finish-status="success" align-center class="steps">
+-          <el-step title="选题" />
+-          <el-step title="开题" />
+-          <el-step title="中期" />
+-          <el-step title="答辩" />
+-          <el-step title="归档" />
++          <el-step
++            v-for="phase in PHASE_STEPS"
++            :key="phase"
++            :title="PROJECT_PHASE[phase].label"
++          />
+         </el-steps>
+       </section>
+ 
+diff --git a/src/features/project/components/GradePanel.vue b/src/features/project/components/GradePanel.vue
+index 62e3b91..be1b9f0 100644
+--- a/src/features/project/components/GradePanel.vue
++++ b/src/features/project/components/GradePanel.vue
+@@ -10,6 +10,12 @@ import {
+ } from '@/shared/api/project.js'
+ import { aiAssist } from '@/shared/api/ai.js'
+ import { formatDateTime } from '@/shared/utils/format.js'
++import {
++  PLAGIARISM_THRESHOLDS,
++  computeFinalScore,
++  gradeLevel,
++  plagiarismTone,
++} from '@rules/grading.js'
+ import AnimatedNumber from '@/shared/components/AnimatedNumber.vue'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+@@ -82,23 +88,15 @@ function openEdit() {
+   editVisible.value = true
+ }
+ 
+-const previewFinal = computed(() => {
+-  const { advisorScore, reviewerScore, defenseScore } = form
+-  if (advisorScore === null || reviewerScore === null || defenseScore === null) return null
+-  return Number(
+-    (advisorScore * 0.3 + reviewerScore * 0.3 + defenseScore * 0.4).toFixed(1),
+-  )
+-})
++const previewFinal = computed(() =>
++  computeFinalScore({
++    advisorScore: form.advisorScore,
++    reviewerScore: form.reviewerScore,
++    defenseScore: form.defenseScore,
++  }),
++)
+ 
+-const previewLevel = computed(() => {
+-  const score = previewFinal.value
+-  if (score === null) return ''
+-  if (score >= 90) return '优秀'
+-  if (score >= 80) return '良好'
+-  if (score >= 70) return '中等'
+-  if (score >= 60) return '及格'
+-  return '不及格'
+-})
++const previewLevel = computed(() => gradeLevel(previewFinal.value) || '')
+ 
+ async function submitGrade() {
+   const { advisorScore, reviewerScore, defenseScore } = form
+@@ -156,17 +154,7 @@ async function handlePublish() {
+ 
+ const published = computed(() => grade.value?.status === 'PUBLISHED')
+ 
+-// ── 查重率阈值提示 ──
+-const PLAGIARISM_WARN = 15
+-const PLAGIARISM_DANGER = 30
+-
+-function plagiarismTone(rate) {
+-  if (rate === null || rate === undefined) return ''
+-  if (rate >= PLAGIARISM_DANGER) return 'danger'
+-  if (rate >= PLAGIARISM_WARN) return 'warning'
+-  return ''
+-}
+-
++// ── 查重率阈值提示（阈值来自共享规则） ──
+ const plagiarismHint = computed(() => {
+   const tone = plagiarismTone(grade.value?.plagiarismRate)
+   if (tone === 'danger') return '查重率偏高，建议复核后再发布'
+@@ -176,8 +164,12 @@ const plagiarismHint = computed(() => {
+ 
+ const formPlagiarismTone = computed(() => plagiarismTone(form.plagiarismRate))
+ const formPlagiarismHint = computed(() => {
+-  if (formPlagiarismTone.value === 'danger') return '超过 30%，通常需要整改后重新查重'
+-  if (formPlagiarismTone.value === 'warning') return '超过 15%，请确认是否在学校允许范围内'
++  if (formPlagiarismTone.value === 'danger') {
++    return `超过 ${PLAGIARISM_THRESHOLDS.danger}%，通常需要整改后重新查重`
++  }
++  if (formPlagiarismTone.value === 'warning') {
++    return `超过 ${PLAGIARISM_THRESHOLDS.warn}%，请确认是否在学校允许范围内`
++  }
+   return ''
+ })
+ 
+diff --git a/src/shared/types/dict.js b/src/shared/types/dict.js
+index 7ae3be9..8c40fca 100644
+--- a/src/shared/types/dict.js
++++ b/src/shared/types/dict.js
+@@ -1,4 +1,7 @@
+ // ── 角色字典 ──
++// 阶段中文名与推进顺序统一来自后端领域常量，避免两端口径漂移
++import { PHASE_ORDER, PHASE_LABELS, PHASE_NEXT as PHASE_NEXT_RULE } from '@rules/project.js'
++
+ export const ROLE = {
+   STUDENT: { label: '学生', elType: 'primary' },
+   ADVISOR: { label: '导师', elType: 'success' },
+@@ -32,14 +35,18 @@ export const APPLICATION_STATUS_OPTIONS = [
+ ]
+ 
+ // ── 项目阶段字典 ──
+-export const PROJECT_PHASE = {
+-  TOPIC: { label: '选题', elType: 'info' },
+-  PROPOSAL: { label: '开题', elType: 'primary' },
+-  MIDTERM: { label: '中期', elType: 'warning' },
+-  DEFENSE: { label: '答辩', elType: 'danger' },
+-  ARCHIVED: { label: '已归档', elType: 'success' },
++const PHASE_EL_TYPE = {
++  TOPIC: 'info',
++  PROPOSAL: 'primary',
++  MIDTERM: 'warning',
++  DEFENSE: 'danger',
++  ARCHIVED: 'success',
+ }
+ 
++export const PROJECT_PHASE = Object.fromEntries(
++  PHASE_ORDER.map((phase) => [phase, { label: PHASE_LABELS[phase], elType: PHASE_EL_TYPE[phase] }]),
++)
++
+ // ── 里程碑状态字典 ──
+ export const MILESTONE_STATUS = {
+   PENDING: { label: '待提交', elType: 'info' },
+@@ -58,22 +65,12 @@ export const RISK_LEVEL = {
+ // ── 项目阶段选项与推进顺序 ──
+ export const PROJECT_PHASE_OPTIONS = [
+   { label: '全部', value: '' },
+-  { label: '选题', value: 'TOPIC' },
+-  { label: '开题', value: 'PROPOSAL' },
+-  { label: '中期', value: 'MIDTERM' },
+-  { label: '答辩', value: 'DEFENSE' },
+-  { label: '已归档', value: 'ARCHIVED' },
++  ...PHASE_ORDER.map((phase) => ({ label: PHASE_LABELS[phase], value: phase })),
+ ]
+ 
+-export const PHASE_STEPS = ['TOPIC', 'PROPOSAL', 'MIDTERM', 'DEFENSE', 'ARCHIVED']
++export const PHASE_STEPS = PHASE_ORDER
+ 
+-export const PHASE_NEXT = {
+-  TOPIC: 'PROPOSAL',
+-  PROPOSAL: 'MIDTERM',
+-  MIDTERM: 'DEFENSE',
+-  DEFENSE: 'ARCHIVED',
+-  ARCHIVED: null,
+-}
++export const PHASE_NEXT = PHASE_NEXT_RULE
+ 
+ // ── 项目状态字典 ──
+ export const PROJECT_STATUS = {
+diff --git a/vite.config.js b/vite.config.js
+index d52efa9..daab659 100644
+--- a/vite.config.js
++++ b/vite.config.js
+@@ -14,6 +14,8 @@ export default defineConfig({
+   resolve: {
+     alias: {
+       '@': fileURLToPath(new URL('./src', import.meta.url)),
++      // 跨端共享业务规则：只读引用后端领域常量，避免前后端各维护一份
++      '@rules': fileURLToPath(new URL('./server/src/domain', import.meta.url)),
+     },
+   },
+   preview: {
+diff --git a/vitest.config.js b/vitest.config.js
+index 583e3eb..cff0b21 100644
+--- a/vitest.config.js
++++ b/vitest.config.js
+@@ -7,6 +7,7 @@ export default defineConfig({
+   resolve: {
+     alias: {
+       '@': fileURLToPath(new URL('./src', import.meta.url)),
++      '@rules': fileURLToPath(new URL('./server/src/domain', import.meta.url)),
+     },
+   },
+   test: {

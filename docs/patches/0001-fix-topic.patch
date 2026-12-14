@@ -1,0 +1,205 @@
+From 35262bb776770307d66cb108ebe3d06119c29e2d Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:11:03 +0800
+Subject: [PATCH 01/11] =?UTF-8?q?fix(topic):=20=E6=95=99=E5=8A=A1=E5=8F=91?=
+ =?UTF-8?q?=E5=B8=83=E8=AF=BE=E9=A2=98=E6=97=B6=E6=98=BE=E5=BC=8F=E6=8C=87?=
+ =?UTF-8?q?=E5=AE=9A=E5=BD=92=E5=B1=9E=E5=AF=BC=E5=B8=88?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 教务发布必须选择导师，校验导师存在且启用；导师发布固定归属本人
+- 新增 GET /api/topics/advisors 供教务选择，注册在 /:id 之前避免被动态路由吞掉
+- 前端发布弹窗为教务增加导师选择与必填校验
+---
+ server/src/routes/topic.routes.js    | 41 ++++++++++++++++++++-----
+ src/features/topic/TopicListView.vue | 45 +++++++++++++++++++++++++---
+ src/shared/api/topic.js              |  5 ++++
+ 3 files changed, 79 insertions(+), 12 deletions(-)
+
+diff --git a/server/src/routes/topic.routes.js b/server/src/routes/topic.routes.js
+index 50b5801..80c977f 100644
+--- a/server/src/routes/topic.routes.js
++++ b/server/src/routes/topic.routes.js
+@@ -22,11 +22,8 @@ router.get(
+       ...(status ? { status } : {}),
+       ...(keyword
+         ? {
+-          OR: [
+-            { title: { contains: keyword } },
+-            { description: { contains: keyword } },
+-          ],
+-        }
++            OR: [{ title: { contains: keyword } }, { description: { contains: keyword } }],
++          }
+         : {}),
+     }
+ 
+@@ -54,6 +51,21 @@ router.get(
+   }),
+ )
+ 
++// 可选择导师列表：教务发布课题时指定课题归属
++// 必须注册在 /:id 之前，否则会被动态路由捕获
++router.get(
++  '/advisors',
++  requireRole('ADVISOR', 'ADMIN'),
++  asyncHandler(async (_req, res) => {
++    const list = await prisma.user.findMany({
++      where: { role: 'ADVISOR', isActive: true },
++      orderBy: { name: 'asc' },
++      select: { id: true, name: true, department: true },
++    })
++    res.json(list)
++  }),
++)
++
+ router.get(
+   '/:id',
+   asyncHandler(async (req, res) => {
+@@ -77,23 +89,36 @@ router.get(
+   }),
+ )
+ 
+-// 导师 / 教务发布课题
++// 导师 / 教务发布课题：导师发布归属本人，教务发布必须显式指定导师
+ router.post(
+   '/',
+   requireRole('ADVISOR', 'ADMIN'),
+   asyncHandler(async (req, res) => {
+-    const { title, description, capacity } = req.body || {}
++    const { title, description, capacity, advisorId } = req.body || {}
+     if (!title || !description) throw new HttpError(400, '课题名称和简介不能为空')
+ 
+     const seats = Number(capacity) || 1
+     if (seats < 1 || seats > 5) throw new HttpError(400, '名额需在 1—5 之间')
+ 
++    let ownerId = req.user.id
++    if (req.user.role === 'ADMIN') {
++      if (!advisorId) throw new HttpError(400, '请选择课题归属导师')
++      const advisor = await prisma.user.findUnique({
++        where: { id: String(advisorId) },
++        select: { id: true, role: true, isActive: true },
++      })
++      if (!advisor || advisor.role !== 'ADVISOR' || !advisor.isActive) {
++        throw new HttpError(400, '课题归属导师不存在或不可用')
++      }
++      ownerId = advisor.id
++    }
++
+     const topic = await prisma.topic.create({
+       data: {
+         title,
+         description,
+         capacity: seats,
+-        advisorId: req.user.id,
++        advisorId: ownerId,
+       },
+     })
+ 
+diff --git a/src/features/topic/TopicListView.vue b/src/features/topic/TopicListView.vue
+index 4de8e40..acda98d 100644
+--- a/src/features/topic/TopicListView.vue
++++ b/src/features/topic/TopicListView.vue
+@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
+ import { ElMessage } from 'element-plus'
+ import { Search } from '@element-plus/icons-vue'
+ import { useAuthStore } from '@/stores/auth.js'
+-import { applyTopic, createTopic, fetchTopics } from '@/shared/api/topic.js'
++import { applyTopic, createTopic, fetchTopicAdvisors, fetchTopics } from '@/shared/api/topic.js'
+ import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+@@ -167,16 +167,32 @@ async function submitApply() {
+ const createVisible = ref(false)
+ const createRef = ref(null)
+ const creating = ref(false)
+-const createForm = reactive({ title: '', description: '', capacity: 1 })
++const createForm = reactive({ title: '', description: '', capacity: 1, advisorId: '' })
++const advisors = ref([])
++const advisorsLoading = ref(false)
+ 
+ const createRules = {
+   title: [{ required: true, message: '请输入课题名称', trigger: 'blur' }],
+   description: [{ required: true, message: '请输入课题简介', trigger: 'blur' }],
+   capacity: [{ required: true, message: '请设置名额', trigger: 'change' }],
++  advisorId: [{ required: true, message: '请选择课题归属导师', trigger: 'change' }],
+ }
+ 
+-function openCreate() {
++async function openCreate() {
+   createVisible.value = true
++  createForm.advisorId = ''
++  if (!auth.isAdmin) return
++  advisorsLoading.value = true
++  try {
++    advisors.value = await fetchTopicAdvisors()
++    if (advisors.value.length === 0) {
++      ElMessage.warning('暂无可用导师，请先在用户管理中创建导师账号')
++    }
++  } catch (error) {
++    ElMessage.error(error.message)
++  } finally {
++    advisorsLoading.value = false
++  }
+ }
+ 
+ async function submitCreate() {
+@@ -186,12 +202,18 @@ async function submitCreate() {
+ 
+   creating.value = true
+   try {
+-    await createTopic({ ...createForm })
++    await createTopic({
++      title: createForm.title,
++      description: createForm.description,
++      capacity: createForm.capacity,
++      ...(auth.isAdmin ? { advisorId: createForm.advisorId } : {}),
++    })
+     ElMessage.success('课题已发布')
+     createVisible.value = false
+     createForm.title = ''
+     createForm.description = ''
+     createForm.capacity = 1
++    createForm.advisorId = ''
+     handleReset()
+   } catch (error) {
+     ElMessage.error(error.message)
+@@ -465,6 +487,21 @@ function seatPercent(row) {
+             placeholder="研究内容、预期成果、对学生的要求"
+           />
+         </el-form-item>
++        <el-form-item v-if="auth.isAdmin" label="归属导师" prop="advisorId">
++          <el-select
++            v-model="createForm.advisorId"
++            :loading="advisorsLoading"
++            placeholder="请选择课题归属导师"
++            style="width: 100%"
++          >
++            <el-option
++              v-for="advisor in advisors"
++              :key="advisor.id"
++              :label="advisor.department ? `${advisor.name} · ${advisor.department}` : advisor.name"
++              :value="advisor.id"
++            />
++          </el-select>
++        </el-form-item>
+         <el-form-item label="名额" prop="capacity">
+           <el-input-number v-model="createForm.capacity" :min="1" :max="5" />
+         </el-form-item>
+diff --git a/src/shared/api/topic.js b/src/shared/api/topic.js
+index 6569f02..febcd5c 100644
+--- a/src/shared/api/topic.js
++++ b/src/shared/api/topic.js
+@@ -9,6 +9,11 @@ export function createTopic(payload) {
+   return request('/topics', { method: 'POST', body: payload })
+ }
+ 
++// 教务发布课题时需要指定归属导师
++export function fetchTopicAdvisors() {
++  return request('/topics/advisors')
++}
++
+ export function applyTopic(id, statement) {
+   return request(`/topics/${id}/apply`, { method: 'POST', body: { statement } })
+ }

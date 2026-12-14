@@ -1,0 +1,48 @@
+From 0871e2ceb25ff03bc7456ae8fc73501a139213a2 Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:11:10 +0800
+Subject: [PATCH 03/11] =?UTF-8?q?fix(project):=20=E6=94=B6=E6=95=9B=20ARCH?=
+ =?UTF-8?q?IVED=20=E5=86=99=E5=85=A5=E5=8F=A3=E4=B8=BA=E5=BD=92=E6=A1=A3?=
+ =?UTF-8?q?=E6=8E=A5=E5=8F=A3=E5=8D=95=E4=B8=80=E9=80=9A=E9=81=93?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 阶段推进接口拒绝 phase=ARCHIVED，避免绕过归档件直接完成项目
+- 归档接口要求当前阶段为 DEFENSE，禁止从任意阶段跨阶段直写
+- 保留逐级推进顺序与原归档事务不变
+---
+ server/src/routes/project.routes.js | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/server/src/routes/project.routes.js b/server/src/routes/project.routes.js
+index 7ca056f..b546e0f 100644
+--- a/server/src/routes/project.routes.js
++++ b/server/src/routes/project.routes.js
+@@ -195,6 +195,10 @@ router.patch(
+   asyncHandler(async (req, res) => {
+     const { phase } = req.body || {}
+     if (!PHASE_ORDER.includes(phase)) throw new HttpError(400, '非法的项目阶段')
++    // 归档必须由归档接口生成归档件后写入，阶段推进不能直接把项目置为已归档
++    if (phase === 'ARCHIVED') {
++      throw new HttpError(409, '归档需通过归档接口完成，阶段推进不能直接归档')
++    }
+ 
+     const project = await prisma.project.findUnique({ where: { id: req.params.id } })
+     if (!project) throw new HttpError(404, '项目不存在')
+@@ -924,6 +928,15 @@ router.post(
+     })
+     if (!project) throw new HttpError(404, '项目不存在')
+     if (project.archive) throw new HttpError(409, '项目已归档')
++    // ARCHIVED 是阶段链末端，只允许从上一阶段（答辩）归档，避免跨阶段直写
++    const archiveIndex = PHASE_ORDER.indexOf('ARCHIVED')
++    const expectedPhase = PHASE_ORDER[archiveIndex - 1]
++    if (project.currentPhase !== expectedPhase) {
++      throw new HttpError(
++        409,
++        `项目当前阶段为 ${project.currentPhase}，需完成 ${expectedPhase} 阶段后才能归档`,
++      )
++    }
+ 
+     if (!project.grade || project.grade.status !== 'PUBLISHED') {
+       throw new HttpError(409, '成绩尚未发布，不能归档')

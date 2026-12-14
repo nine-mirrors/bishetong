@@ -1,0 +1,872 @@
+From bb745f6f744b401effce4afe4f3941aefc452eb5 Mon Sep 17 00:00:00 2001
+From: TRAE Dev <dev@trae.local>
+Date: Mon, 14 Dec 2026 20:16:34 +0800
+Subject: [PATCH 06/11] =?UTF-8?q?refactor(list):=20=E6=8A=BD=E5=8F=96?=
+ =?UTF-8?q?=E5=88=97=E8=A1=A8=E9=A1=B5=E6=9F=A5=E8=AF=A2=E7=8A=B6=E6=80=81?=
+ =?UTF-8?q?=E6=9C=BA=EF=BC=8C=E5=85=AD=E4=B8=AA=E5=88=97=E8=A1=A8=E9=A1=B5?=
+ =?UTF-8?q?=E7=BB=9F=E4=B8=80=E5=A4=8D=E7=94=A8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 新增 useListQuery：URL 回填/同步、分页、关键词防抖、前进后退监听
+- 课题/项目/申请/用户/审计/通知六个列表页移除各自副本，行为保持不变
+- 支持字段级 sanitize、pageSize 是否入 URL 等页面差异配置
+---
+ src/features/admin/AuditLogView.vue           |  54 ++-----
+ src/features/admin/UserListView.vue           | 101 ++-----------
+ .../application/ApplicationListView.vue       |  63 +-------
+ .../notification/NotificationListView.vue     |  48 ++----
+ src/features/project/ProjectListView.vue      |  95 ++----------
+ src/features/topic/TopicListView.vue          | 105 ++-----------
+ src/shared/composables/useListQuery.js        | 139 ++++++++++++++++++
+ 7 files changed, 195 insertions(+), 410 deletions(-)
+ create mode 100644 src/shared/composables/useListQuery.js
+
+diff --git a/src/features/admin/AuditLogView.vue b/src/features/admin/AuditLogView.vue
+index 9c4f5ee..381334c 100644
+--- a/src/features/admin/AuditLogView.vue
++++ b/src/features/admin/AuditLogView.vue
+@@ -1,39 +1,27 @@
+ <script setup>
+ // ── 审计日志（教务） ──
+-import { onMounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { ref } from 'vue'
+ import { ElMessage } from 'element-plus'
+ import { CopyDocument } from '@element-plus/icons-vue'
+ import { fetchLogs } from '@/shared/api/log.js'
+ import { ACTION_LABELS, ACTION_OPTIONS, ROLE, TARGET_TYPE_LABELS } from '@/shared/types/dict.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDateTime } from '@/shared/utils/format.js'
+ 
+-const route = useRoute()
+-const router = useRouter()
+-
+ const loading = ref(false)
+ const loadError = ref('')
+ const rows = ref([])
+ const total = ref(0)
+-const query = reactive({ action: String(route.query.action || ''), page: 1, pageSize: 20 })
+-
+-function applyRouteQuery() {
+-  query.action = String(route.query.action || '')
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-}
+ 
+-function querySnapshot() {
+-  return JSON.stringify({ action: query.action, page: query.page })
+-}
+-
+-function syncUrl() {
+-  const next = {}
+-  if (query.action) next.action = query.action
+-  if (query.page > 1) next.page = String(query.page)
+-  router.replace({ query: next }).catch(() => {})
+-}
++const listQuery = useListQuery({
++  defaults: { action: '', page: 1, pageSize: 20 },
++  pageSizes: [20],
++  syncPageSize: false,
++  load: () => loadLogs(),
++})
++const { query, handleSearch, handlePageChange } = listQuery
+ 
+ async function loadLogs() {
+   loading.value = true
+@@ -51,18 +39,6 @@ async function loadLogs() {
+   }
+ }
+ 
+-function handleSearch() {
+-  query.page = 1
+-  syncUrl()
+-  loadLogs()
+-}
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadLogs()
+-}
+-
+ // 长 ID 在列表里只展示前 8 位，完整值通过悬停和复制获取
+ function shortId(id) {
+   const value = String(id || '')
+@@ -91,18 +67,6 @@ async function copyObjectId(id) {
+     ElMessage.error('复制失败，请手动复制')
+   }
+ }
+-
+-applyRouteQuery()
+-onMounted(loadLogs)
+-
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadLogs()
+-  },
+-)
+ </script>
+ 
+ <template>
+diff --git a/src/features/admin/UserListView.vue b/src/features/admin/UserListView.vue
+index 275adc6..8fcfded 100644
+--- a/src/features/admin/UserListView.vue
++++ b/src/features/admin/UserListView.vue
+@@ -1,63 +1,30 @@
+ <script setup>
+ // ── 用户管理（教务） ──
+-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { reactive, ref } from 'vue'
+ import { ElMessage, ElMessageBox } from 'element-plus'
+ import { Search } from '@element-plus/icons-vue'
+ import { useAuthStore } from '@/stores/auth.js'
+ import { createUser, fetchUsers, resetUserPassword, updateUserStatus } from '@/shared/api/user.js'
+ import { ROLE, USER_ROLE_OPTIONS, USER_STATUS_OPTIONS } from '@/shared/types/dict.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDate } from '@/shared/utils/format.js'
+ 
+-const route = useRoute()
+-const router = useRouter()
+ const auth = useAuthStore()
+ 
+ const loading = ref(false)
+ const loadError = ref('')
+ const rows = ref([])
+ const total = ref(0)
+-const query = reactive({
+-  keyword: String(route.query.keyword || ''),
+-  role: '',
+-  status: '',
+-  page: 1,
+-  pageSize: 10,
+-})
+-
+-let searchTimer = null
+-
+-function applyRouteQuery() {
+-  query.keyword = String(route.query.keyword || '')
+-  query.role = String(route.query.role || '')
+-  query.status = String(route.query.status || '')
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-  const size = Number(route.query.pageSize)
+-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+-}
+-
+-function querySnapshot() {
+-  return JSON.stringify({
+-    keyword: query.keyword.trim(),
+-    role: query.role,
+-    status: query.status,
+-    page: query.page,
+-    pageSize: query.pageSize,
+-  })
+-}
+ 
+-function syncUrl() {
+-  const next = {}
+-  const keyword = query.keyword.trim()
+-  if (keyword) next.keyword = keyword
+-  if (query.role) next.role = query.role
+-  if (query.status) next.status = query.status
+-  if (query.page > 1) next.page = String(query.page)
+-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+-  router.replace({ query: next }).catch(() => {})
+-}
++const listQuery = useListQuery({
++  defaults: { keyword: '', role: '', status: '', page: 1, pageSize: 10 },
++  keywordKeys: ['keyword'],
++  load: () => loadUsers(),
++})
++const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
++  listQuery
+ 
+ async function loadUsers() {
+   loading.value = true
+@@ -75,56 +42,6 @@ async function loadUsers() {
+   }
+ }
+ 
+-function handleSearch() {
+-  query.page = 1
+-  syncUrl()
+-  loadUsers()
+-}
+-
+-function handleKeywordInput() {
+-  if (searchTimer) clearTimeout(searchTimer)
+-  searchTimer = setTimeout(handleSearch, 300)
+-}
+-
+-function handleReset() {
+-  query.keyword = ''
+-  query.role = ''
+-  query.status = ''
+-  query.page = 1
+-  query.pageSize = 10
+-  syncUrl()
+-  loadUsers()
+-}
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadUsers()
+-}
+-
+-function handleSizeChange(size) {
+-  query.pageSize = size
+-  query.page = 1
+-  syncUrl()
+-  loadUsers()
+-}
+-
+-applyRouteQuery()
+-onMounted(loadUsers)
+-
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadUsers()
+-  },
+-)
+-
+-onUnmounted(() => {
+-  if (searchTimer) clearTimeout(searchTimer)
+-})
+-
+ async function toggleStatus(row, next) {
+   if (row.id === auth.user?.id) {
+     ElMessage.warning('不能停用当前登录账号')
+diff --git a/src/features/application/ApplicationListView.vue b/src/features/application/ApplicationListView.vue
+index 78ee082..7e744f0 100644
+--- a/src/features/application/ApplicationListView.vue
++++ b/src/features/application/ApplicationListView.vue
+@@ -1,46 +1,30 @@
+ <script setup>
+ // ── 课题申请：学生查看 / 导师与教务审核 ──
+-import { computed, onMounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { computed, reactive, ref } from 'vue'
+ import { ElMessage } from 'element-plus'
+ import { useAuthStore } from '@/stores/auth.js'
+ import { fetchApplications, reviewApplication } from '@/shared/api/application.js'
+ import { downloadCsv } from '@/shared/api/export.js'
+ import { APPLICATION_STATUS, APPLICATION_STATUS_OPTIONS } from '@/shared/types/dict.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDateTime } from '@/shared/utils/format.js'
+ 
+-const route = useRoute()
+-const router = useRouter()
+ const auth = useAuthStore()
+ 
+ const loading = ref(false)
+ const loadError = ref('')
+ const rows = ref([])
+ const total = ref(0)
+-const query = reactive({ status: String(route.query.status || ''), page: 1, pageSize: 10 })
+ 
+-const pendingCount = computed(() => rows.value.filter((row) => row.status === 'PENDING').length)
+-
+-function applyRouteQuery() {
+-  query.status = String(route.query.status || '')
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-  const size = Number(route.query.pageSize)
+-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+-}
+-
+-function querySnapshot() {
+-  return JSON.stringify({ status: query.status, page: query.page, pageSize: query.pageSize })
+-}
++const listQuery = useListQuery({
++  defaults: { status: '', page: 1, pageSize: 10 },
++  load: () => loadApplications(),
++})
++const { query, handleSearch, handlePageChange, handleSizeChange } = listQuery
+ 
+-function syncUrl() {
+-  const next = {}
+-  if (query.status) next.status = query.status
+-  if (query.page > 1) next.page = String(query.page)
+-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+-  router.replace({ query: next }).catch(() => {})
+-}
++const pendingCount = computed(() => rows.value.filter((row) => row.status === 'PENDING').length)
+ 
+ async function loadApplications() {
+   loading.value = true
+@@ -58,25 +42,6 @@ async function loadApplications() {
+   }
+ }
+ 
+-function handleSearch() {
+-  query.page = 1
+-  syncUrl()
+-  loadApplications()
+-}
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadApplications()
+-}
+-
+-function handleSizeChange(size) {
+-  query.pageSize = size
+-  query.page = 1
+-  syncUrl()
+-  loadApplications()
+-}
+-
+ function initial(name) {
+   return (name || '?').slice(0, 1)
+ }
+@@ -91,18 +56,6 @@ async function handleExport() {
+   }
+ }
+ 
+-applyRouteQuery()
+-onMounted(loadApplications)
+-
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadApplications()
+-  },
+-)
+-
+ // ── 审核 ──
+ const reviewVisible = ref(false)
+ const reviewTarget = ref(null)
+diff --git a/src/features/notification/NotificationListView.vue b/src/features/notification/NotificationListView.vue
+index 970c352..5161402 100644
+--- a/src/features/notification/NotificationListView.vue
++++ b/src/features/notification/NotificationListView.vue
+@@ -1,7 +1,6 @@
+ <script setup>
+ // ── 通知中心 ──
+-import { onMounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { ref } from 'vue'
+ import { ElMessage } from 'element-plus'
+ import {
+   fetchNotifications,
+@@ -9,12 +8,11 @@ import {
+   markNotificationRead,
+ } from '@/shared/api/notification.js'
+ import { useNotificationStore } from '@/stores/notification.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDateTime } from '@/shared/utils/format.js'
+ 
+-const route = useRoute()
+-const router = useRouter()
+ const store = useNotificationStore()
+ 
+ const loading = ref(false)
+@@ -23,23 +21,15 @@ const markingAll = ref(false)
+ const rows = ref([])
+ const total = ref(0)
+ const unreadCount = ref(0)
+-const query = reactive({ status: '', page: 1, pageSize: 10 })
+ 
+-function applyRouteQuery() {
+-  query.status = route.query.status === 'UNREAD' ? 'UNREAD' : ''
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-}
+-
+-function querySnapshot() {
+-  return JSON.stringify({ status: query.status, page: query.page })
+-}
+-
+-function syncUrl() {
+-  const next = {}
+-  if (query.status) next.status = query.status
+-  if (query.page > 1) next.page = String(query.page)
+-  router.replace({ query: next }).catch(() => {})
+-}
++const listQuery = useListQuery({
++  defaults: { status: '', page: 1, pageSize: 10 },
++  pageSizes: [10],
++  syncPageSize: false,
++  sanitize: { status: (value) => (value === 'UNREAD' ? 'UNREAD' : '') },
++  load: () => loadNotifications(),
++})
++const { query, syncUrl, handlePageChange } = listQuery
+ 
+ async function loadNotifications() {
+   loading.value = true
+@@ -99,24 +89,6 @@ async function markAll() {
+     markingAll.value = false
+   }
+ }
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadNotifications()
+-}
+-
+-applyRouteQuery()
+-onMounted(loadNotifications)
+-
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadNotifications()
+-  },
+-)
+ </script>
+ 
+ <template>
+diff --git a/src/features/project/ProjectListView.vue b/src/features/project/ProjectListView.vue
+index 8d046d5..1718c89 100644
+--- a/src/features/project/ProjectListView.vue
++++ b/src/features/project/ProjectListView.vue
+@@ -1,7 +1,7 @@
+ <script setup>
+ // ── 项目列表 ──
+-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { ref } from 'vue'
++import { useRouter } from 'vue-router'
+ import { ElMessage, ElMessageBox } from 'element-plus'
+ import { Search } from '@element-plus/icons-vue'
+ import { useAuthStore } from '@/stores/auth.js'
+@@ -13,11 +13,11 @@ import {
+   PROJECT_STATUS,
+   RISK_LEVEL,
+ } from '@/shared/types/dict.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import { formatDate } from '@/shared/utils/format.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ 
+-const route = useRoute()
+ const router = useRouter()
+ const auth = useAuthStore()
+ 
+@@ -26,39 +26,14 @@ const loadError = ref('')
+ const rows = ref([])
+ const total = ref(0)
+ const selectedIds = ref([])
+-const query = reactive({ keyword: '', phase: '', status: '', page: 1, pageSize: 10 })
+ 
+-let searchTimer = null
+-
+-function applyRouteQuery() {
+-  query.keyword = String(route.query.keyword || '')
+-  query.phase = String(route.query.phase || '')
+-  query.status = String(route.query.status || '')
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-  const size = Number(route.query.pageSize)
+-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+-}
+-
+-function querySnapshot() {
+-  return JSON.stringify({
+-    keyword: query.keyword.trim(),
+-    phase: query.phase,
+-    status: query.status,
+-    page: query.page,
+-    pageSize: query.pageSize,
+-  })
+-}
+-
+-function syncUrl() {
+-  const next = {}
+-  const keyword = query.keyword.trim()
+-  if (keyword) next.keyword = keyword
+-  if (query.phase) next.phase = query.phase
+-  if (query.status) next.status = query.status
+-  if (query.page > 1) next.page = String(query.page)
+-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+-  router.replace({ query: next }).catch(() => {})
+-}
++const listQuery = useListQuery({
++  defaults: { keyword: '', phase: '', status: '', page: 1, pageSize: 10 },
++  keywordKeys: ['keyword'],
++  load: () => loadProjects(),
++})
++const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
++  listQuery
+ 
+ async function loadProjects() {
+   loading.value = true
+@@ -78,40 +53,6 @@ async function loadProjects() {
+   }
+ }
+ 
+-function handleSearch() {
+-  query.page = 1
+-  syncUrl()
+-  loadProjects()
+-}
+-
+-function handleKeywordInput() {
+-  if (searchTimer) clearTimeout(searchTimer)
+-  searchTimer = setTimeout(handleSearch, 300)
+-}
+-
+-function handleReset() {
+-  query.keyword = ''
+-  query.phase = ''
+-  query.status = ''
+-  query.page = 1
+-  query.pageSize = 10
+-  syncUrl()
+-  loadProjects()
+-}
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadProjects()
+-}
+-
+-function handleSizeChange(size) {
+-  query.pageSize = size
+-  query.page = 1
+-  syncUrl()
+-  loadProjects()
+-}
+-
+ function handleSelectionChange(selection) {
+   selectedIds.value = selection.map((item) => item.id)
+ }
+@@ -171,22 +112,6 @@ function riskColor(level) {
+   return RISK_LEVEL[level].color
+ }
+ 
+-applyRouteQuery()
+-onMounted(loadProjects)
+-
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadProjects()
+-  },
+-)
+-
+-onUnmounted(() => {
+-  if (searchTimer) clearTimeout(searchTimer)
+-})
+-
+ </script>
+ 
+ <template>
+diff --git a/src/features/topic/TopicListView.vue b/src/features/topic/TopicListView.vue
+index acda98d..97455b4 100644
+--- a/src/features/topic/TopicListView.vue
++++ b/src/features/topic/TopicListView.vue
+@@ -1,65 +1,36 @@
+ <script setup>
+ // ── 课题中心：浏览 / 发布 / 申请 ──
+-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+-import { useRoute, useRouter } from 'vue-router'
++import { computed, reactive, ref } from 'vue'
+ import { ElMessage } from 'element-plus'
+ import { Search } from '@element-plus/icons-vue'
+ import { useAuthStore } from '@/stores/auth.js'
+ import { applyTopic, createTopic, fetchTopicAdvisors, fetchTopics } from '@/shared/api/topic.js'
+ import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
++import { useListQuery } from '@/shared/composables/useListQuery.js'
+ import EmptyState from '@/shared/components/EmptyState.vue'
+ import ErrorState from '@/shared/components/ErrorState.vue'
+ import { formatDate } from '@/shared/utils/format.js'
+ 
+-const route = useRoute()
+-const router = useRouter()
+ const auth = useAuthStore()
+ 
+ const loading = ref(false)
+ const loadError = ref('')
+ const rows = ref([])
+ const total = ref(0)
+-const query = reactive({
+-  keyword: String(route.query.keyword || ''),
+-  status: '',
+-  page: 1,
+-  pageSize: 10,
+-})
+ 
+-let searchTimer = null
++const listQuery = useListQuery({
++  defaults: { keyword: '', status: '', page: 1, pageSize: 10 },
++  keywordKeys: ['keyword'],
++  load: () => loadTopics(),
++})
++const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
++  listQuery
+ 
+ const availableCount = computed(
+   () =>
+     rows.value.filter((row) => row.status === 'OPEN' && row.approvedCount < row.capacity).length,
+ )
+ 
+-function applyRouteQuery() {
+-  query.keyword = String(route.query.keyword || '')
+-  query.status = String(route.query.status || '')
+-  query.page = Math.max(1, Number(route.query.page) || 1)
+-  const size = Number(route.query.pageSize)
+-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
+-}
+-
+-function querySnapshot() {
+-  return JSON.stringify({
+-    keyword: query.keyword.trim(),
+-    status: query.status,
+-    page: query.page,
+-    pageSize: query.pageSize,
+-  })
+-}
+-
+-function syncUrl() {
+-  const next = {}
+-  const keyword = query.keyword.trim()
+-  if (keyword) next.keyword = keyword
+-  if (query.status) next.status = query.status
+-  if (query.page > 1) next.page = String(query.page)
+-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
+-  router.replace({ query: next }).catch(() => {})
+-}
+-
+ async function loadTopics() {
+   loading.value = true
+   loadError.value = ''
+@@ -76,62 +47,6 @@ async function loadTopics() {
+   }
+ }
+ 
+-function handleSearch() {
+-  query.page = 1
+-  syncUrl()
+-  loadTopics()
+-}
+-
+-function handleKeywordInput() {
+-  if (searchTimer) clearTimeout(searchTimer)
+-  searchTimer = setTimeout(handleSearch, 300)
+-}
+-
+-function handleStatusChange() {
+-  query.page = 1
+-  syncUrl()
+-  loadTopics()
+-}
+-
+-function handleReset() {
+-  query.keyword = ''
+-  query.status = ''
+-  query.page = 1
+-  query.pageSize = 10
+-  syncUrl()
+-  loadTopics()
+-}
+-
+-function handlePageChange(page) {
+-  query.page = page
+-  syncUrl()
+-  loadTopics()
+-}
+-
+-function handleSizeChange(size) {
+-  query.pageSize = size
+-  query.page = 1
+-  syncUrl()
+-  loadTopics()
+-}
+-
+-applyRouteQuery()
+-onMounted(loadTopics)
+-
+-// 全局搜索跳转或浏览器前进后退时，保持筛选条件与 URL 一致
+-watch(
+-  () => route.query,
+-  () => {
+-    const before = querySnapshot()
+-    applyRouteQuery()
+-    if (querySnapshot() !== before) loadTopics()
+-  },
+-)
+-
+-onUnmounted(() => {
+-  if (searchTimer) clearTimeout(searchTimer)
+-})
+-
+ // ── 学生申请 ──
+ const applyVisible = ref(false)
+ const applyTarget = ref(null)
+@@ -279,7 +194,7 @@ function seatPercent(row) {
+         class="status-select"
+         placeholder="全部状态"
+         aria-label="按课题状态筛选"
+-        @change="handleStatusChange"
++        @change="handleSearch"
+       >
+         <el-option
+           v-for="item in TOPIC_STATUS_OPTIONS"
+diff --git a/src/shared/composables/useListQuery.js b/src/shared/composables/useListQuery.js
+new file mode 100644
+index 0000000..f41630c
+--- /dev/null
++++ b/src/shared/composables/useListQuery.js
+@@ -0,0 +1,139 @@
++// ── 列表页查询状态机 ──
++// 统一处理：URL query 回填与同步、分页、关键词防抖、初始加载与前进后退。
++// 主题/项目/申请/用户/审计/通知六个列表页共用，避免各自维护一份易漂移的副本。
++import { onMounted, onUnmounted, reactive, watch } from 'vue'
++import { useRoute, useRouter } from 'vue-router'
++
++const PAGE_SIZES = [10, 20, 50]
++
++/**
++ * @param {Object} options
++ * @param {Object} options.defaults 查询字段默认值，键顺序即 URL 参数顺序
++ * @param {Function} options.load 数据加载函数，读取闭包中的 query
++ * @param {string[]} [options.keywordKeys] 需要 trim 且参与防抖的字段
++ * @param {Object} [options.sanitize] 字段级 URL 值清洗函数
++ * @param {number[]} [options.pageSizes] 合法 pageSize 集合
++ * @param {boolean} [options.syncPageSize] 是否把 pageSize 写入 URL
++ * @param {number} [options.keywordDelay] 关键词防抖毫秒数
++ */
++export function useListQuery({
++  defaults,
++  load,
++  keywordKeys = [],
++  sanitize = {},
++  pageSizes = PAGE_SIZES,
++  syncPageSize = true,
++  keywordDelay = 300,
++}) {
++  const route = useRoute()
++  const router = useRouter()
++  const query = reactive({ ...defaults })
++  const fields = Object.keys(defaults)
++  const defaultPageSize = defaults.pageSize ?? 10
++  let timer = null
++
++  function readField(key) {
++    const raw = route.query[key]
++    const value = raw === undefined ? String(defaults[key] ?? '') : String(raw)
++    return sanitize[key] ? sanitize[key](value) : value
++  }
++
++  function applyRouteQuery() {
++    for (const key of fields) {
++      if (key === 'page') {
++        query.page = Math.max(1, Number(route.query.page) || 1)
++      } else if (key === 'pageSize') {
++        const size = Number(route.query.pageSize)
++        query.pageSize = pageSizes.includes(size) ? size : defaultPageSize
++      } else {
++        query[key] = readField(key)
++      }
++    }
++  }
++
++  function querySnapshot() {
++    const snapshot = {}
++    for (const key of fields) {
++      const value = query[key]
++      snapshot[key] = keywordKeys.includes(key) ? String(value || '').trim() : value
++    }
++    return JSON.stringify(snapshot)
++  }
++
++  function syncUrl() {
++    const next = {}
++    for (const key of fields) {
++      if (key === 'page') continue
++      if (key === 'pageSize') {
++        if (syncPageSize && query.pageSize !== defaultPageSize) {
++          next.pageSize = String(query.pageSize)
++        }
++        continue
++      }
++      const value = keywordKeys.includes(key) ? String(query[key] || '').trim() : query[key]
++      if (value) next[key] = String(value)
++    }
++    if (query.page > 1) next.page = String(query.page)
++    router.replace({ query: next }).catch(() => {})
++  }
++
++  function reload() {
++    return load(query)
++  }
++
++  function handleSearch() {
++    query.page = 1
++    syncUrl()
++    reload()
++  }
++
++  function handlePageChange(page) {
++    query.page = page
++    syncUrl()
++    reload()
++  }
++
++  function handleSizeChange(size) {
++    query.pageSize = size
++    query.page = 1
++    syncUrl()
++    reload()
++  }
++
++  function handleKeywordInput() {
++    if (keywordKeys.length === 0) return
++    if (timer) clearTimeout(timer)
++    timer = setTimeout(handleSearch, keywordDelay)
++  }
++
++  function handleReset() {
++    Object.assign(query, defaults)
++    syncUrl()
++    reload()
++  }
++
++  applyRouteQuery()
++  onMounted(reload)
++  watch(
++    () => route.query,
++    () => {
++      const before = querySnapshot()
++      applyRouteQuery()
++      if (querySnapshot() !== before) reload()
++    },
++  )
++  onUnmounted(() => {
++    if (timer) clearTimeout(timer)
++  })
++
++  return {
++    query,
++    reload,
++    syncUrl,
++    handleSearch,
++    handlePageChange,
++    handleSizeChange,
++    handleKeywordInput,
++    handleReset,
++  }
++}
