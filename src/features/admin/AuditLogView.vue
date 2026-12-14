@@ -1,39 +1,27 @@
 <script setup>
 // ── 审计日志（教务） ──
-import { onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument } from '@element-plus/icons-vue'
 import { fetchLogs } from '@/shared/api/log.js'
 import { ACTION_LABELS, ACTION_OPTIONS, ROLE, TARGET_TYPE_LABELS } from '@/shared/types/dict.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
-
-const route = useRoute()
-const router = useRouter()
 
 const loading = ref(false)
 const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({ action: String(route.query.action || ''), page: 1, pageSize: 20 })
 
-function applyRouteQuery() {
-  query.action = String(route.query.action || '')
-  query.page = Math.max(1, Number(route.query.page) || 1)
-}
-
-function querySnapshot() {
-  return JSON.stringify({ action: query.action, page: query.page })
-}
-
-function syncUrl() {
-  const next = {}
-  if (query.action) next.action = query.action
-  if (query.page > 1) next.page = String(query.page)
-  router.replace({ query: next }).catch(() => {})
-}
+const listQuery = useListQuery({
+  defaults: { action: '', page: 1, pageSize: 20 },
+  pageSizes: [20],
+  syncPageSize: false,
+  load: () => loadLogs(),
+})
+const { query, handleSearch, handlePageChange } = listQuery
 
 async function loadLogs() {
   loading.value = true
@@ -49,18 +37,6 @@ async function loadLogs() {
   } finally {
     loading.value = false
   }
-}
-
-function handleSearch() {
-  query.page = 1
-  syncUrl()
-  loadLogs()
-}
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadLogs()
 }
 
 // 长 ID 在列表里只展示前 8 位，完整值通过悬停和复制获取
@@ -91,18 +67,6 @@ async function copyObjectId(id) {
     ElMessage.error('复制失败，请手动复制')
   }
 }
-
-applyRouteQuery()
-onMounted(loadLogs)
-
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadLogs()
-  },
-)
 </script>
 
 <template>

@@ -1,7 +1,7 @@
 <script setup>
 // ── 项目列表 ──
-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
@@ -13,11 +13,11 @@ import {
   PROJECT_STATUS,
   RISK_LEVEL,
 } from '@/shared/types/dict.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import { formatDate } from '@/shared/utils/format.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 
-const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
@@ -26,39 +26,14 @@ const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
 const selectedIds = ref([])
-const query = reactive({ keyword: '', phase: '', status: '', page: 1, pageSize: 10 })
 
-let searchTimer = null
-
-function applyRouteQuery() {
-  query.keyword = String(route.query.keyword || '')
-  query.phase = String(route.query.phase || '')
-  query.status = String(route.query.status || '')
-  query.page = Math.max(1, Number(route.query.page) || 1)
-  const size = Number(route.query.pageSize)
-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
-}
-
-function querySnapshot() {
-  return JSON.stringify({
-    keyword: query.keyword.trim(),
-    phase: query.phase,
-    status: query.status,
-    page: query.page,
-    pageSize: query.pageSize,
-  })
-}
-
-function syncUrl() {
-  const next = {}
-  const keyword = query.keyword.trim()
-  if (keyword) next.keyword = keyword
-  if (query.phase) next.phase = query.phase
-  if (query.status) next.status = query.status
-  if (query.page > 1) next.page = String(query.page)
-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
-  router.replace({ query: next }).catch(() => {})
-}
+const listQuery = useListQuery({
+  defaults: { keyword: '', phase: '', status: '', page: 1, pageSize: 10 },
+  keywordKeys: ['keyword'],
+  load: () => loadProjects(),
+})
+const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
+  listQuery
 
 async function loadProjects() {
   loading.value = true
@@ -76,40 +51,6 @@ async function loadProjects() {
   } finally {
     loading.value = false
   }
-}
-
-function handleSearch() {
-  query.page = 1
-  syncUrl()
-  loadProjects()
-}
-
-function handleKeywordInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(handleSearch, 300)
-}
-
-function handleReset() {
-  query.keyword = ''
-  query.phase = ''
-  query.status = ''
-  query.page = 1
-  query.pageSize = 10
-  syncUrl()
-  loadProjects()
-}
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadProjects()
-}
-
-function handleSizeChange(size) {
-  query.pageSize = size
-  query.page = 1
-  syncUrl()
-  loadProjects()
 }
 
 function handleSelectionChange(selection) {
@@ -170,22 +111,6 @@ function progressText(row) {
 function riskColor(level) {
   return RISK_LEVEL[level].color
 }
-
-applyRouteQuery()
-onMounted(loadProjects)
-
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadProjects()
-  },
-)
-
-onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
-})
 
 </script>
 

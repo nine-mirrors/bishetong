@@ -1,46 +1,30 @@
 <script setup>
 // ── 课题申请：学生查看 / 导师与教务审核 ──
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth.js'
 import { fetchApplications, reviewApplication } from '@/shared/api/application.js'
 import { downloadCsv } from '@/shared/api/export.js'
 import { APPLICATION_STATUS, APPLICATION_STATUS_OPTIONS } from '@/shared/types/dict.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
 
-const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
 const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({ status: String(route.query.status || ''), page: 1, pageSize: 10 })
+
+const listQuery = useListQuery({
+  defaults: { status: '', page: 1, pageSize: 10 },
+  load: () => loadApplications(),
+})
+const { query, handleSearch, handlePageChange, handleSizeChange } = listQuery
 
 const pendingCount = computed(() => rows.value.filter((row) => row.status === 'PENDING').length)
-
-function applyRouteQuery() {
-  query.status = String(route.query.status || '')
-  query.page = Math.max(1, Number(route.query.page) || 1)
-  const size = Number(route.query.pageSize)
-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
-}
-
-function querySnapshot() {
-  return JSON.stringify({ status: query.status, page: query.page, pageSize: query.pageSize })
-}
-
-function syncUrl() {
-  const next = {}
-  if (query.status) next.status = query.status
-  if (query.page > 1) next.page = String(query.page)
-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
-  router.replace({ query: next }).catch(() => {})
-}
 
 async function loadApplications() {
   loading.value = true
@@ -58,25 +42,6 @@ async function loadApplications() {
   }
 }
 
-function handleSearch() {
-  query.page = 1
-  syncUrl()
-  loadApplications()
-}
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadApplications()
-}
-
-function handleSizeChange(size) {
-  query.pageSize = size
-  query.page = 1
-  syncUrl()
-  loadApplications()
-}
-
 function initial(name) {
   return (name || '?').slice(0, 1)
 }
@@ -90,18 +55,6 @@ async function handleExport() {
     ElMessage.error(error.message)
   }
 }
-
-applyRouteQuery()
-onMounted(loadApplications)
-
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadApplications()
-  },
-)
 
 // ── 审核 ──
 const reviewVisible = ref(false)

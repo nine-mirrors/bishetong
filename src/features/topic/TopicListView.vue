@@ -1,64 +1,35 @@
 <script setup>
 // ── 课题中心：浏览 / 发布 / 申请 ──
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
 import { applyTopic, createTopic, fetchTopicAdvisors, fetchTopics } from '@/shared/api/topic.js'
 import { TOPIC_STATUS, TOPIC_STATUS_OPTIONS, APPLICATION_STATUS } from '@/shared/types/dict.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDate } from '@/shared/utils/format.js'
 
-const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
 const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({
-  keyword: String(route.query.keyword || ''),
-  status: '',
-  page: 1,
-  pageSize: 10,
-})
 
-let searchTimer = null
+const listQuery = useListQuery({
+  defaults: { keyword: '', status: '', page: 1, pageSize: 10 },
+  keywordKeys: ['keyword'],
+  load: () => loadTopics(),
+})
+const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
+  listQuery
 
 const availableCount = computed(
   () =>
     rows.value.filter((row) => row.status === 'OPEN' && row.approvedCount < row.capacity).length,
 )
-
-function applyRouteQuery() {
-  query.keyword = String(route.query.keyword || '')
-  query.status = String(route.query.status || '')
-  query.page = Math.max(1, Number(route.query.page) || 1)
-  const size = Number(route.query.pageSize)
-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
-}
-
-function querySnapshot() {
-  return JSON.stringify({
-    keyword: query.keyword.trim(),
-    status: query.status,
-    page: query.page,
-    pageSize: query.pageSize,
-  })
-}
-
-function syncUrl() {
-  const next = {}
-  const keyword = query.keyword.trim()
-  if (keyword) next.keyword = keyword
-  if (query.status) next.status = query.status
-  if (query.page > 1) next.page = String(query.page)
-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
-  router.replace({ query: next }).catch(() => {})
-}
 
 async function loadTopics() {
   loading.value = true
@@ -75,62 +46,6 @@ async function loadTopics() {
     loading.value = false
   }
 }
-
-function handleSearch() {
-  query.page = 1
-  syncUrl()
-  loadTopics()
-}
-
-function handleKeywordInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(handleSearch, 300)
-}
-
-function handleStatusChange() {
-  query.page = 1
-  syncUrl()
-  loadTopics()
-}
-
-function handleReset() {
-  query.keyword = ''
-  query.status = ''
-  query.page = 1
-  query.pageSize = 10
-  syncUrl()
-  loadTopics()
-}
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadTopics()
-}
-
-function handleSizeChange(size) {
-  query.pageSize = size
-  query.page = 1
-  syncUrl()
-  loadTopics()
-}
-
-applyRouteQuery()
-onMounted(loadTopics)
-
-// 全局搜索跳转或浏览器前进后退时，保持筛选条件与 URL 一致
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadTopics()
-  },
-)
-
-onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
-})
 
 // ── 学生申请 ──
 const applyVisible = ref(false)
@@ -279,7 +194,7 @@ function seatPercent(row) {
         class="status-select"
         placeholder="全部状态"
         aria-label="按课题状态筛选"
-        @change="handleStatusChange"
+        @change="handleSearch"
       >
         <el-option
           v-for="item in TOPIC_STATUS_OPTIONS"

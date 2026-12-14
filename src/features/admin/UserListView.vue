@@ -1,63 +1,30 @@
 <script setup>
 // ── 用户管理（教务） ──
-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
 import { createUser, fetchUsers, resetUserPassword, updateUserStatus } from '@/shared/api/user.js'
 import { ROLE, USER_ROLE_OPTIONS, USER_STATUS_OPTIONS } from '@/shared/types/dict.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDate } from '@/shared/utils/format.js'
 
-const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
 const loadError = ref('')
 const rows = ref([])
 const total = ref(0)
-const query = reactive({
-  keyword: String(route.query.keyword || ''),
-  role: '',
-  status: '',
-  page: 1,
-  pageSize: 10,
+
+const listQuery = useListQuery({
+  defaults: { keyword: '', role: '', status: '', page: 1, pageSize: 10 },
+  keywordKeys: ['keyword'],
+  load: () => loadUsers(),
 })
-
-let searchTimer = null
-
-function applyRouteQuery() {
-  query.keyword = String(route.query.keyword || '')
-  query.role = String(route.query.role || '')
-  query.status = String(route.query.status || '')
-  query.page = Math.max(1, Number(route.query.page) || 1)
-  const size = Number(route.query.pageSize)
-  query.pageSize = [10, 20, 50].includes(size) ? size : 10
-}
-
-function querySnapshot() {
-  return JSON.stringify({
-    keyword: query.keyword.trim(),
-    role: query.role,
-    status: query.status,
-    page: query.page,
-    pageSize: query.pageSize,
-  })
-}
-
-function syncUrl() {
-  const next = {}
-  const keyword = query.keyword.trim()
-  if (keyword) next.keyword = keyword
-  if (query.role) next.role = query.role
-  if (query.status) next.status = query.status
-  if (query.page > 1) next.page = String(query.page)
-  if (query.pageSize !== 10) next.pageSize = String(query.pageSize)
-  router.replace({ query: next }).catch(() => {})
-}
+const { query, handleSearch, handlePageChange, handleSizeChange, handleKeywordInput, handleReset } =
+  listQuery
 
 async function loadUsers() {
   loading.value = true
@@ -74,56 +41,6 @@ async function loadUsers() {
     loading.value = false
   }
 }
-
-function handleSearch() {
-  query.page = 1
-  syncUrl()
-  loadUsers()
-}
-
-function handleKeywordInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(handleSearch, 300)
-}
-
-function handleReset() {
-  query.keyword = ''
-  query.role = ''
-  query.status = ''
-  query.page = 1
-  query.pageSize = 10
-  syncUrl()
-  loadUsers()
-}
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadUsers()
-}
-
-function handleSizeChange(size) {
-  query.pageSize = size
-  query.page = 1
-  syncUrl()
-  loadUsers()
-}
-
-applyRouteQuery()
-onMounted(loadUsers)
-
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadUsers()
-  },
-)
-
-onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
-})
 
 async function toggleStatus(row, next) {
   if (row.id === auth.user?.id) {

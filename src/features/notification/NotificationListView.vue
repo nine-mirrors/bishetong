@@ -1,7 +1,6 @@
 <script setup>
 // ── 通知中心 ──
-import { onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   fetchNotifications,
@@ -9,12 +8,11 @@ import {
   markNotificationRead,
 } from '@/shared/api/notification.js'
 import { useNotificationStore } from '@/stores/notification.js'
+import { useListQuery } from '@/shared/composables/useListQuery.js'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import ErrorState from '@/shared/components/ErrorState.vue'
 import { formatDateTime } from '@/shared/utils/format.js'
 
-const route = useRoute()
-const router = useRouter()
 const store = useNotificationStore()
 
 const loading = ref(false)
@@ -23,23 +21,15 @@ const markingAll = ref(false)
 const rows = ref([])
 const total = ref(0)
 const unreadCount = ref(0)
-const query = reactive({ status: '', page: 1, pageSize: 10 })
 
-function applyRouteQuery() {
-  query.status = route.query.status === 'UNREAD' ? 'UNREAD' : ''
-  query.page = Math.max(1, Number(route.query.page) || 1)
-}
-
-function querySnapshot() {
-  return JSON.stringify({ status: query.status, page: query.page })
-}
-
-function syncUrl() {
-  const next = {}
-  if (query.status) next.status = query.status
-  if (query.page > 1) next.page = String(query.page)
-  router.replace({ query: next }).catch(() => {})
-}
+const listQuery = useListQuery({
+  defaults: { status: '', page: 1, pageSize: 10 },
+  pageSizes: [10],
+  syncPageSize: false,
+  sanitize: { status: (value) => (value === 'UNREAD' ? 'UNREAD' : '') },
+  load: () => loadNotifications(),
+})
+const { query, syncUrl, handlePageChange } = listQuery
 
 async function loadNotifications() {
   loading.value = true
@@ -99,24 +89,6 @@ async function markAll() {
     markingAll.value = false
   }
 }
-
-function handlePageChange(page) {
-  query.page = page
-  syncUrl()
-  loadNotifications()
-}
-
-applyRouteQuery()
-onMounted(loadNotifications)
-
-watch(
-  () => route.query,
-  () => {
-    const before = querySnapshot()
-    applyRouteQuery()
-    if (querySnapshot() !== before) loadNotifications()
-  },
-)
 </script>
 
 <template>
