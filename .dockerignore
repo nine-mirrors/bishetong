@@ -1,9 +1,12 @@
 node_modules
+server/node_modules
 dist
 .git
 .github
 .claude
 docs
-server
+# 前端通过 @rules 只读引用 server/src/domain，需保留该目录进入构建上下文
+server/test
+server/scripts
 *.log
 .env
