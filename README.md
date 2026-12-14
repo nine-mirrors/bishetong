@@ -108,7 +108,8 @@ npm run dev
 - 项目归档（成绩发布 + 双签后生成可打印 HTML 归档件，附带 SHA-256 摘要与完整性校验）
 - 对象存储（阿里云 OSS，未配置自动回退本地磁盘）
 - AI 辅助（千问 / DeepSeek 生成指导反馈、优秀论文评语与合规改进建议）
-- AI 助教（右下角悬浮球 + 抽屉对话，未配置 Key 时使用内置规则回答）
+- AI 助教（右下角悬浮球 + 抽屉对话，SSE 逐段输出、可停止生成，未配置 Key 时使用内置规则回答）
+- 个人中心（维护姓名、院系、学生学号，查看账号资料与修改密码；邮箱/角色只读）
 - 粒子光效背景（登录页极光与浮动光球 + 全站闪烁粒子、鼠标连线与环境光）
 - 项目专属箭头指针（玉青描边与琥珀点缀，悬停 `OPEN`、文本 I 型、加载 `LOADING`、左/右/中键与拖拽状态，仅桌面端）
 - 抽屉式全局搜索（`Ctrl / Cmd + K`）
@@ -139,9 +140,9 @@ npm run dev
 
 ```bash
 npm run lint            # ESLint（--max-warnings 0）
-npm run test:unit       # 前端组件与逻辑测试（Vitest + jsdom，16 个用例）
-npm test                # 后端测试（40 个用例：27 个纯函数 + 13 个 HTTP 层接口）
-npm run test:e2e        # Playwright 三浏览器 E2E（Chromium / Firefox / WebKit，9 个用例）
+npm run test:unit       # 前端组件与逻辑测试（Vitest + jsdom，24 个用例）
+npm test                # 后端测试（61 个用例：纯函数、校验、SSE 与 HTTP 层接口）
+npm run test:e2e        # Playwright 三浏览器 E2E（Chromium / Firefox / WebKit，12 个用例）
 npm run test:concurrency # 并发名额 / 一人一项目 + 只读接口压测
 npm run build           # 生产构建
 ```
@@ -180,6 +181,8 @@ docker compose exec server npm run db:seed
 
 ## 相关文档
 
+- [环境配置清单](docs/environment-setup.md)
+- [质量检查报告（2026-12-09）](docs/quality-report-2026-12-09.md)
 - [接口清单](docs/api.md)
 - [项目架构](docs/architecture.md)
 - [测试报告](docs/test-report.md)

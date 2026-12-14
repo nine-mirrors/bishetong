@@ -207,7 +207,9 @@
 | Method | URL | 角色 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/ai/status` | 已登录 | 返回 `{ enabled, defaultProvider, providers }`，用于判断是否配置 Key |
-| POST | `/api/ai/chat` | 已登录 | `{ messages: [{ role, content }], context? }`，AI 助教对话，保留最近 10 条 |
+| POST | `/api/ai/chat` | 已登录 | `{ messages: [{ role, content }], context? }`，非流式 AI 助教对话，保留最近 10 条 |
+| POST | `/api/ai/chat/stream` | 已登录 | 同一请求体；SSE 流式返回 `ready`、`delta`、`done`、`error` 事件，事件 `data` 为 JSON |
+| PATCH | `/api/auth/profile` | 本人 | `{ name?, department?, studentNo? }`，仅学生可改 `studentNo`；邮箱、角色、状态不接受写入 |
 | POST | `/api/ai/assist` | 导师 / 教务 | `{ type, projectId, recordId?, provider? }`，返回 `{ content, provider, model }` |
 
 `type` 取值：`guidance_feedback`（指导反馈草稿，需 `recordId`）、`award_remark`（优秀论文评语）、`compliance_advice`（合规改进建议）。

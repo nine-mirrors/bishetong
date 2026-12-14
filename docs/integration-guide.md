@@ -217,7 +217,8 @@ DEEPSEEK_MODEL=deepseek-chat
 | 优秀论文评语 | 论文评选 → 评选弹窗 → AI 生成评语 | 结合总评、查重与合规分生成 60—100 字评语 |
 | 合规改进建议 | 评阅成绩 → 合规检查 → AI 建议 | 针对未通过项给出 3 条优先建议 |
 
-接口：`GET /api/ai/status`、`POST /api/ai/chat`、`POST /api/ai/assist`。
+接口：`GET /api/ai/status`、`POST /api/ai/chat/stream`（助教流式对话）、`POST /api/ai/chat`（兼容的非流式对话）、`POST /api/ai/assist`。
+流式接口使用 POST + Bearer Token，响应为 `text/event-stream`；`delta` 事件格式为 `{ content }`，`done` 为 `{ provider, model }`，`error` 为 `{ message, status }`。客户端断开时后端会中止上游模型请求，15 秒注释心跳用于防止代理空闲断连。
 未配置 Key 时接口返回 503，页面提示配置方式，不影响其他功能。
 建议：所有 AI 输出必须“可解释 + 可人工覆盖”，不要把 AI 结论直接作为成绩。
 

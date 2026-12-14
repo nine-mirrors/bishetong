@@ -96,6 +96,66 @@ export async function request(url, options = {}) {
 }
 
 /**
+ * 发起流式请求。
+ * 与普通 request 不同：响应头到达后不能用固定总超时中断，正文读取由调用方和
+ * AbortSignal 控制；首字节/响应头仍保留 20 秒连接超时。
+ * @param {string} url
+ * @param {{ method?: string, body?: Object, auth?: boolean, signal?: AbortSignal }} options
+ * @returns {Promise<{ response: Response, cleanup: () => void }>} cleanup 必须在读取结束后调用
+ */
+export async function requestStream(url, options = {}) {
+  const { method = 'POST', body, auth = true, signal } = options
+  const headers = { Accept: 'text/event-stream' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  const token = getToken()
+  if (auth && token) headers.Authorization = `Bearer ${token}`
+
+  const controller = new AbortController()
+  let timedOut = false
+  const abortFromCaller = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', abortFromCaller, { once: true })
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, 20000)
+
+  let response
+  try {
+    response = await fetch(`${BASE_URL}${url}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abortFromCaller)
+    if (signal?.aborted) throw new HttpError(0, '已停止生成')
+    throw new HttpError(0, timedOut ? 'AI 响应超时，请稍后重试' : '网络异常，请确认后端服务已启动')
+  }
+  // 注意：这里只清除响应头超时，不能移除外部 signal 监听；
+  // 流式正文读取期间用户点击“停止”仍需通过该监听器中断 fetch。
+  clearTimeout(timer)
+
+  if (!response.ok) {
+    if (response.status === 401) handleUnauthorized()
+    signal?.removeEventListener('abort', abortFromCaller)
+    const data = await response.json().catch(() => null)
+    throw new HttpError(response.status, data?.message || `请求失败（${response.status}）`)
+  }
+
+  return {
+    response,
+    cleanup: () => signal?.removeEventListener('abort', abortFromCaller),
+  }
+}
+
+/**
  * 上传文件（支持真实进度回调）
  * fetch 无法获取上传进度，这里单独使用 XHR，错误处理与 request 保持一致。
  * @param {string} url

@@ -8,6 +8,13 @@ import { getPagination } from '../utils/pagination.js'
 import { hashPassword } from '../utils/password.js'
 import { toPublicUser } from '../utils/publicUser.js'
 import { writeLog } from '../services/notification.service.js'
+import {
+  DEPARTMENT_MAX_LENGTH,
+  STUDENT_NO_MAX_LENGTH,
+  normalizeName,
+  optionalText,
+  validatePassword,
+} from '../utils/validation.js'
 
 const router = Router()
 
@@ -55,20 +62,29 @@ router.post(
       .toLowerCase()
     if (!name || !email || !password) throw new HttpError(400, '姓名、邮箱、密码不能为空')
     if (!EMAIL_PATTERN.test(email)) throw new HttpError(400, '邮箱格式不正确')
-    if (String(password).length < 6) throw new HttpError(400, '密码长度至少 6 位')
+    validatePassword(password)
     if (!ROLES.includes(role)) throw new HttpError(400, '非法的角色')
+    const normalizedName = normalizeName(name)
+    const normalizedStudentNo = optionalText(studentNo, {
+      field: '学号',
+      maxLength: STUDENT_NO_MAX_LENGTH,
+    })
+    const normalizedDepartment = optionalText(department, {
+      field: '院系',
+      maxLength: DEPARTMENT_MAX_LENGTH,
+    })
 
     const exists = await prisma.user.findUnique({ where: { email } })
     if (exists) throw new HttpError(409, '该邮箱已存在')
 
     const user = await prisma.user.create({
       data: {
-        name: String(name).trim(),
+        name: normalizedName,
         email,
         passwordHash: await hashPassword(password),
         role,
-        studentNo: studentNo || null,
-        department: department || null,
+        studentNo: normalizedStudentNo,
+        department: normalizedDepartment,
       },
     })
 
@@ -113,7 +129,7 @@ router.patch(
   '/:id/password',
   asyncHandler(async (req, res) => {
     const { password } = req.body || {}
-    if (!password || String(password).length < 6) throw new HttpError(400, '新密码至少 6 位')
+    validatePassword(password)
 
     const user = await prisma.user.findUnique({ where: { id: req.params.id } })
     if (!user) throw new HttpError(404, '用户不存在')

@@ -37,6 +37,10 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value
   }
 
+  function setUser(user) {
+    user.value = user
+  }
+
   function logout() {
     token.value = ''
     user.value = null
@@ -55,6 +59,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     loadMe,
+    setUser,
     logout,
   }
 })

@@ -1,7 +1,17 @@
 // ── 分页参数解析 ──
+const PRISMA_INT_MAX = 2_147_483_647
+
+function positiveInteger(value, fallback, max = Number.MAX_SAFE_INTEGER) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(1, Math.floor(parsed)))
+}
+
 export function getPagination(query) {
-  const page = Math.max(1, Number(query.page) || 1)
-  const pageSize = Math.min(100, Math.max(1, Number(query.pageSize) || 10))
+  const pageSize = positiveInteger(query.pageSize, 10, 100)
+  // Prisma 的 skip 是 32 位整数，超大页码不能直接透传
+  const maxPage = Math.max(1, Math.floor(PRISMA_INT_MAX / pageSize))
+  const page = positiveInteger(query.page, 1, maxPage)
   return { page, pageSize, skip: (page - 1) * pageSize, take: pageSize }
 }
 

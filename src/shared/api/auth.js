@@ -13,6 +13,10 @@ export function fetchMeApi() {
   return request('/auth/me')
 }
 
+export function updateProfileApi(payload) {
+  return request('/auth/profile', { method: 'PATCH', body: payload })
+}
+
 export function changePasswordApi(payload) {
   return request('/auth/password', { method: 'PUT', body: payload })
 }

@@ -7,6 +7,7 @@ export const PAGE_TITLES = {
   Applications: '申请',
   Dashboard: '数据看板',
   Notifications: '通知中心',
+  Profile: '个人中心',
   AdminUsers: '用户管理',
   AdminLogs: '审计日志',
   MyBlindReviews: '盲审评阅',

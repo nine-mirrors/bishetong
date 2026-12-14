@@ -52,6 +52,7 @@ const aiLimiter = rateLimit({
 
 app.use('/api/auth/login', loginLimiter)
 app.use('/api/auth/register', registerLimiter)
+// app.use 的路径按前缀匹配，/api/ai/chat/stream 也会经过同一个限流器
 app.use('/api/ai/chat', aiLimiter)
 app.use('/api/ai/assist', aiLimiter)
 

@@ -62,6 +62,52 @@ test.describe('学生：复杂项目详情', () => {
   })
 })
 
+test.describe('学生：个人中心与 AI 助教', () => {
+  test.beforeEach(async ({ page }) => {
+    await login(page, 'student@demo.edu')
+  })
+
+  test('个人资料只读边界正确，AI 回答按 SSE 事件渲染', async ({ page }) => {
+    await page.goto('/profile')
+    await expect(page.getByRole('heading', { name: '个人中心', exact: true })).toBeVisible()
+    const email = page.locator('.profile-form input').nth(3)
+    const role = page.locator('.profile-form input').nth(4)
+    await expect(email).toBeDisabled()
+    await expect(role).toBeDisabled()
+    await expect(email).toHaveValue('student@demo.edu')
+
+    await page.route('**/api/ai/status', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ enabled: true, defaultProvider: 'qwen', providers: [] }),
+      })
+    })
+
+    let requestBody = null
+    await page.route('**/api/ai/chat/stream', async (route) => {
+      requestBody = route.request().postDataJSON()
+      const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+      const body = [
+        frame('ready', {}),
+        frame('delta', { content: '成绩发布后，' }),
+        frame('delta', { content: '完成三方签名即可归档。' }),
+        frame('done', { provider: 'qwen', model: 'qwen-plus' }),
+      ].join('')
+      await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body })
+    })
+
+    await page.locator('.ai-fab').click()
+    await page.getByRole('textbox', { name: '输入问题' }).fill('归档需要什么条件')
+    await page.locator('.send-btn').click()
+
+    const lastAnswer = page.locator('.copilot-body .msg.assistant .bubble-text').last()
+    await expect(lastAnswer).toContainText('成绩发布后，完成三方签名即可归档。')
+    await expect(page.locator('.send-btn:not(.stop-btn)')).toBeVisible()
+    expect(requestBody.messages.some((item) => item.content === '归档需要什么条件')).toBeTruthy()
+  })
+})
+
 test.describe('教务：管理页面数据', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, 'admin@demo.edu')

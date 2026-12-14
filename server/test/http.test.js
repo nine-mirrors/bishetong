@@ -143,6 +143,18 @@ test('上传静态目录已移除，直接访问 /uploads 返回 404', async () 
   assert.equal(response.status, 404)
 })
 
+test('非字符串密码返回 400，而不是触发 bcrypt 异常导致 500', async () => {
+  const response = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'student@demo.edu', password: { toString: () => '123456' } }),
+  })
+  const body = await response.json()
+
+  assert.equal(response.status, 400)
+  assert.match(body.message, /密码格式不正确/)
+})
+
 test('非法 JSON 请求体返回 400', async () => {
   const { response, body } = await call('/api/auth/login', {
     method: 'POST',

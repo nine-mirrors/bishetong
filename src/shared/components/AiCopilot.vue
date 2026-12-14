@@ -38,18 +38,28 @@
           </div>
         </header>
 
-        <div ref="bodyRef" class="copilot-body" role="log" aria-live="polite" aria-label="对话记录">
+        <div
+          ref="bodyRef"
+          class="copilot-body"
+          role="log"
+          :aria-live="typing ? 'off' : 'polite'"
+          aria-label="对话记录"
+        >
           <div v-for="item in messages" :key="item.id" class="msg" :class="item.role">
             <span v-if="item.role === 'assistant'" class="msg-avatar">AI</span>
             <div class="bubble">
-              <p class="bubble-text">{{ item.content }}</p>
+              <div v-if="item.streaming && !item.content" class="typing" aria-label="AI 正在思考">
+                <span /><span /><span />
+              </div>
+              <template v-else>
+                <p class="bubble-text">
+                  {{ item.content }}<span v-if="item.streaming" class="stream-caret" aria-hidden="true" />
+                </p>
+                <p v-if="item.errorMessage" class="bubble-error">{{ item.errorMessage }}</p>
+                <p v-if="item.stopped" class="bubble-error">已停止生成</p>
+              </template>
               <span v-if="item.source" class="bubble-source num">{{ item.source }}</span>
             </div>
-          </div>
-
-          <div v-if="typing" class="msg assistant">
-            <span class="msg-avatar">AI</span>
-            <div class="bubble typing"><span /><span /><span /></div>
           </div>
         </div>
 
@@ -76,9 +86,18 @@
             @keydown.enter.exact.prevent="send()"
           />
           <button
+            v-if="typing"
+            type="button"
+            class="send-btn stop-btn"
+            @click="stopGenerating"
+          >
+            停止
+          </button>
+          <button
+            v-else
             type="button"
             class="send-btn"
-            :disabled="!draft.trim() || typing"
+            :disabled="!draft.trim()"
             @click="send()"
           >
             发送
@@ -90,216 +109,23 @@
 </template>
 
 <script setup>
-// ── AI 悬浮球 + 抽屉式对话 ──
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+// ── AI 悬浮球 + 抽屉式对话（视图层；会话逻辑见 useAiCopilot） ──
 import { ChatDotRound } from '@element-plus/icons-vue'
-import { aiChat, fetchAiStatus } from '@/shared/api/ai.js'
-import { useAuthStore } from '@/stores/auth.js'
-import { titleFor } from '@/app/pageTitles.js'
+import { useAiCopilot } from '@/shared/composables/useAiCopilot.js'
 
-const auth = useAuthStore()
-const route = useRoute()
-
-const visible = ref(false)
-const typing = ref(false)
-const draft = ref('')
-const bodyRef = ref(null)
-const status = ref({ enabled: false, defaultProvider: null })
-const messages = ref([])
-const STORAGE_KEY = 'bishe_ai_chat'
-
-const welcome = computed(() => {
-  const base =
-    '你好，我是毕设通助教。可以问我流程与规则，也可以让我帮你起草指导反馈、评语或合规建议。'
-  return status.value.enabled
-    ? base
-    : `${base}\n当前未配置 AI Key，我会用内置规则回答；配置后可进行自由对话。`
-})
-
-const quickPrompts = computed(() => {
-  if (auth.isAdmin) {
-    return ['盲审抽检怎么抽', '优秀论文评选条件', '归档需要哪些条件']
-  }
-  if (auth.isAdvisor) {
-    return ['怎么写好指导反馈', '盲审评阅要注意什么', '优秀论文评选条件']
-  }
-  return ['毕业设计各阶段要做什么', '合规检查看哪些项', '归档流程是什么']
-})
-
-const HELP_RULES = [
-  {
-    keys: ['盲审', '抽检'],
-    content:
-      '盲审抽检：成绩发布后，教务从“已发布且未抽检”的项目中随机抽取 1—20 篇，生成匿名编号 BR-年份-序号，并自动分配给非本人导师。评阅教师只能看到项目标题和材料，看不到学生与导师信息；提交评分与意见后，教务可查看总量、待评阅和平均分。',
-  },
-  {
-    keys: ['优秀论文', '评优', '评选'],
-    content:
-      '优秀论文评选条件：成绩已发布、总评 ≥85、查重率 ≤30%、合规分 ≥80。教务在「论文评选」中授予校级或院级，学生与导师会收到通知；撤销后候选资格恢复。',
-  },
-  {
-    keys: ['归档', '签章', '签名'],
-    content:
-      '归档流程：学生、导师与教务先完成手写签名，成绩发布后由教务执行归档。系统会生成 HTML 归档件并写入 SHA-256 摘要，项目锁定为“已归档”；在「签章归档」页可以校验归档内容是否被改动。',
-  },
-  {
-    keys: ['查重', '重复率'],
-    content:
-      '系统已预留查重率字段，并纳入合规检查（≤30%）和优秀论文评选。真实查重需要接入学校机构账号的检测 API（如万方、维普、大雅）；结果回写后会自动参与规则计算。',
-  },
-  {
-    keys: ['合规', '检查项'],
-    content:
-      '合规检查共 100 分：任务书已确认 20、指导记录 ≥6 次 20、开题通过 20、中期通过 20、论文/设计说明书 15、查重率 ≤30% 5。低于 80 分不建议进入归档。',
-  },
-  {
-    keys: ['风险', '预警'],
-    content:
-      '进度风险由四个因子加权：里程碑逾期 35%、整体完成度 25%、临近截止 20%、批阅等待 20%。分数 0—100，≥60 高风险、≥30 中风险，并会给出可执行的改进建议。',
-  },
-  {
-    keys: ['指导记录', '反馈'],
-    content:
-      '学生每周提交一次指导记录，导师逐条回复。指导记录会进入合规评分（≥6 次得满分），也是归档材料的一部分。导师可在回复弹窗中使用“AI 生成反馈草稿”再人工修改。',
-  },
-  {
-    keys: ['阶段', '流程', '下一步'],
-    content:
-      '全流程：选题申请 → 导师审核立项 → 任务书下达与确认 → 每周指导记录 → 开题/中期里程碑 → 合规检查 → 评阅与答辩成绩 → 教务发布 → 学生/导师签名 → 教务归档 → 优秀论文评选。阶段只能逐级推进。',
-  },
-]
-
-function localAnswer(question) {
-  const hit = HELP_RULES.find((rule) => rule.keys.some((key) => question.includes(key)))
-  if (hit) return { content: hit.content, matched: true }
-  return {
-    content:
-      '当前未配置 AI Key，只能回答内置规则。你可以问我：盲审抽检、优秀论文、归档签章、合规检查、进度风险、指导记录或整体流程。配置 QWEN_API_KEY 或 DEEPSEEK_API_KEY 后即可自由对话。',
-    matched: false,
-  }
-}
-
-function restore() {
-  try {
-    const cached = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '[]')
-    if (Array.isArray(cached) && cached.length) {
-      messages.value = cached.slice(-30)
-      return true
-    }
-  } catch {
-    // 忽略损坏的缓存
-  }
-  return false
-}
-
-function persist() {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.value.slice(-30)))
-  } catch {
-    // 存储不可用时忽略
-  }
-}
-
-function push(message) {
-  messages.value.push({ id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, ...message })
-  persist()
-  scrollToBottom()
-}
-
-function resetWelcome() {
-  messages.value = [
-    {
-      id: `welcome-${Date.now()}`,
-      role: 'assistant',
-      content: welcome.value,
-      source: status.value.enabled ? 'AI' : 'LOCAL',
-    },
-  ]
-  persist()
-}
-
-function scrollToBottom() {
-  nextTick(() => {
-    if (bodyRef.value) bodyRef.value.scrollTop = bodyRef.value.scrollHeight
-  })
-}
-
-async function loadStatus() {
-  try {
-    status.value = await fetchAiStatus()
-  } catch {
-    status.value = { enabled: false, defaultProvider: null }
-  }
-}
-
-onMounted(async () => {
-  await loadStatus()
-  if (!restore()) resetWelcome()
-})
-
-async function openCopilot() {
-  visible.value = true
-  if (!messages.value.length) resetWelcome()
-  scrollToBottom()
-  loadStatus()
-}
-
-async function clearChat() {
-  if (messages.value.length <= 1) return
-  try {
-    await ElMessageBox.confirm('清空后本次会话记录将不再保留，确认清空？', '清空对话', {
-      type: 'warning',
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  resetWelcome()
-}
-
-async function send(preset) {
-  const content = String(preset ?? draft.value).trim()
-  if (!content || typing.value) return
-  draft.value = ''
-  push({ role: 'user', content })
-
-  if (!status.value.enabled) {
-    const local = localAnswer(content)
-    push({ role: 'assistant', content: local.content, source: 'LOCAL' })
-    return
-  }
-
-  typing.value = true
-  scrollToBottom()
-  try {
-    const history = messages.value
-      .filter((item) => item.source !== 'LOCAL')
-      .slice(-8)
-      .map((item) => ({ role: item.role, content: item.content }))
-    const result = await aiChat({
-      messages: history,
-      context: titleFor(route.name),
-    })
-    push({
-      role: 'assistant',
-      content: result.content,
-      source: String(result.provider || 'AI').toUpperCase(),
-    })
-  } catch (error) {
-    const local = localAnswer(content)
-    if (local.matched || error.status === 503) {
-      push({ role: 'assistant', content: local.content, source: 'LOCAL' })
-    } else {
-      push({ role: 'assistant', content: `AI 调用失败：${error.message}`, source: 'SYSTEM' })
-    }
-  } finally {
-    typing.value = false
-    scrollToBottom()
-  }
-}
+const {
+  visible,
+  typing,
+  draft,
+  bodyRef,
+  status,
+  messages,
+  quickPrompts,
+  openCopilot,
+  clearChat,
+  stopGenerating,
+  send,
+} = useAiCopilot()
 </script>
 
 <style scoped>
@@ -538,6 +364,43 @@ async function send(preset) {
   white-space: pre-line;
 }
 
+.stream-caret {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--jade-600);
+  animation: caret-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.bubble-error {
+  margin: 7px 0 0;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--clay-600);
+}
+
+.stop-btn {
+  border-color: var(--line);
+  background: var(--surface-soft);
+  color: var(--text-regular);
+}
+
+.stop-btn:hover {
+  border-color: var(--clay-600);
+  background: var(--clay-100);
+  color: var(--clay-600);
+}
+
 .bubble-source {
   display: block;
   margin-top: 6px;
@@ -692,7 +555,8 @@ async function send(preset) {
     animation: none;
   }
 
-  .typing span {
+  .typing span,
+  .stream-caret {
     animation: none;
   }
 }

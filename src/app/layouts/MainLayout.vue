@@ -17,6 +17,7 @@ import {
   Tickets,
   Trophy,
   User,
+  UserFilled,
   View,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth.js'
@@ -43,6 +44,7 @@ const navSections = computed(() => {
     { name: 'Projects', label: auth.canManage ? '学生项目' : '我的项目', icon: Collection },
     { name: 'Applications', label: auth.canManage ? '申请审核' : '我的申请', icon: Document },
     { name: 'Notifications', label: '通知中心', icon: Bell },
+    { name: 'Profile', label: '个人中心', icon: UserFilled },
   ]
   if (auth.canManage) {
     workflow.push({ name: 'Dashboard', label: '数据看板', icon: DataAnalysis })
@@ -241,11 +243,19 @@ function handleNotificationClick(item) {
 
         <div class="sidebar-foot">
           <div class="user-block">
-            <span class="avatar">{{ initials }}</span>
-            <div class="user-meta">
-              <strong>{{ auth.user?.name || '未登录' }}</strong>
-              <span>{{ roleMeta.label }}</span>
-            </div>
+            <button
+              type="button"
+              class="user-profile-link"
+              title="进入个人中心"
+              aria-label="进入个人中心"
+              @click="router.push({ name: 'Profile' })"
+            >
+              <span class="avatar">{{ initials }}</span>
+              <span class="user-meta">
+                <strong>{{ auth.user?.name || '未登录' }}</strong>
+                <span>{{ roleMeta.label }}</span>
+              </span>
+            </button>
             <button
               type="button"
               class="logout"
@@ -433,10 +443,13 @@ function handleNotificationClick(item) {
 }
 
 .nav {
+  flex: 1;
+  min-height: 0;
   margin-top: 24px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  overflow-y: auto;
 }
 
 /* 桌面端：抽屉容器不参与布局，子元素直接作为侧栏内容 */
@@ -595,7 +608,26 @@ function handleNotificationClick(item) {
 .user-block {
   display: flex;
   align-items: center;
+  gap: 4px;
+}
+
+.user-profile-link {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-profile-link:hover .user-meta strong {
+  color: var(--jade-200);
 }
 
 .avatar {
@@ -635,7 +667,6 @@ function handleNotificationClick(item) {
 }
 
 .logout {
-  margin-left: auto;
   width: 28px;
   height: 28px;
   display: grid;

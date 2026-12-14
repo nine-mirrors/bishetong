@@ -49,6 +49,11 @@ const routes = [
         component: () => import('@/features/notification/NotificationListView.vue'),
       },
       {
+        path: 'profile',
+        name: 'Profile',
+        component: () => import('@/features/profile/ProfileView.vue'),
+      },
+      {
         path: 'blind-reviews',
         name: 'MyBlindReviews',
         component: () => import('@/features/review/MyBlindReviewView.vue'),
