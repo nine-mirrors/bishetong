@@ -62,7 +62,11 @@ function signatureOf(role) {
 const gradePublished = computed(() => grade.value?.status === 'PUBLISHED')
 const hasStudent = computed(() => Boolean(signatureOf('STUDENT')))
 const hasAdvisor = computed(() => Boolean(signatureOf('ADVISOR')))
-const canArchive = computed(() => gradePublished.value && hasStudent.value && hasAdvisor.value)
+const hasAdmin = computed(() => Boolean(signatureOf('ADMIN')))
+// 与后端归档校验保持一致：成绩已发布 + 学生/导师/教务三方签名齐全
+const canArchive = computed(
+  () => gradePublished.value && hasStudent.value && hasAdvisor.value && hasAdmin.value,
+)
 
 const mySignature = computed(() =>
   signatures.value.find((item) => item.userId === auth.user?.id) || null,
@@ -260,6 +264,7 @@ async function handleVerify() {
           <span class="check" :class="{ done: gradePublished }">成绩已发布</span>
           <span class="check" :class="{ done: hasStudent }">学生已签名</span>
           <span class="check" :class="{ done: hasAdvisor }">导师已签名</span>
+          <span class="check" :class="{ done: hasAdmin }">教务已签章</span>
         </div>
         <el-button type="primary" :disabled="!canArchive" :loading="archiving" @click="handleArchive">
           归档并生成归档件
