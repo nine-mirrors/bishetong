@@ -195,6 +195,10 @@ router.patch(
   asyncHandler(async (req, res) => {
     const { phase } = req.body || {}
     if (!PHASE_ORDER.includes(phase)) throw new HttpError(400, '非法的项目阶段')
+    // 归档必须由归档接口生成归档件后写入，阶段推进不能直接把项目置为已归档
+    if (phase === 'ARCHIVED') {
+      throw new HttpError(409, '归档需通过归档接口完成，阶段推进不能直接归档')
+    }
 
     const project = await prisma.project.findUnique({ where: { id: req.params.id } })
     if (!project) throw new HttpError(404, '项目不存在')
@@ -924,6 +928,15 @@ router.post(
     })
     if (!project) throw new HttpError(404, '项目不存在')
     if (project.archive) throw new HttpError(409, '项目已归档')
+    // ARCHIVED 是阶段链末端，只允许从上一阶段（答辩）归档，避免跨阶段直写
+    const archiveIndex = PHASE_ORDER.indexOf('ARCHIVED')
+    const expectedPhase = PHASE_ORDER[archiveIndex - 1]
+    if (project.currentPhase !== expectedPhase) {
+      throw new HttpError(
+        409,
+        `项目当前阶段为 ${project.currentPhase}，需完成 ${expectedPhase} 阶段后才能归档`,
+      )
+    }
 
     if (!project.grade || project.grade.status !== 'PUBLISHED') {
       throw new HttpError(409, '成绩尚未发布，不能归档')
